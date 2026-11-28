@@ -1,2 +1,2 @@
-# Chaska-NGA
+# Chaski-NGA
 HOlA
