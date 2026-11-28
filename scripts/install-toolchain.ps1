@@ -36,12 +36,34 @@ if (-not (Test-Path (Join-Path $bin 'anchor.exe'))) {
   Copy-Item -Path $anchorExe -Destination (Join-Path $bin 'anchor.exe') -Force
 }
 
+# SBF platform tools v1.47 (rustc + LLVM used by cargo-build-sbf)
+$sdk = Join-Path $bin 'platform-tools-sdk\sbf'
+if (-not (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe'))) {
+  Write-Output 'Installing SBF platform tools v1.47 (~537 MB, resumable)...'
+  $archive = Join-Path $env:TEMP 'platform-tools-windows-x86_64-v1.47.tar.bz2'
+  $url = 'https://github.com/anza-xyz/platform-tools/releases/download/v1.47/platform-tools-windows-x86_64.tar.bz2'
+  $curlArgs = @('-L', '--retry', '10', '--retry-delay', '5', '--max-time', '7200')
+  if (Test-Path $archive) { $curlArgs += @('-C', '-') }
+  $curlArgs += @('-o', $archive, $url)
+  & curl.exe @curlArgs
+  if ($LASTEXITCODE -ne 0) { throw "SDK download failed: $LASTEXITCODE" }
+  New-Item -ItemType Directory -Force -Path $sdk | Out-Null
+  tar -xjf $archive -C $sdk --strip-components 1
+}
+
+# cargo-build-sbf invokes rustup with the `+solana` toolchain override.
+$rustupExe = Join-Path $env:USERPROFILE '.cargo\bin\rustup.exe'
+if (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe')) {
+  & $rustupExe toolchain link solana (Join-Path $sdk 'rust')
+}
+
 # Persist PATH for future shells and use it in this one.
+$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($userPath -notlike "*$bin*") {
   [Environment]::SetEnvironmentVariable('Path', "$userPath;$bin", 'User')
 }
-$env:PATH = "$bin;$env:PATH"
+$env:PATH = "$cargoBin;$bin;$env:PATH"
 
 Write-Output "TOOLCHAIN_BIN=$bin"
 & (Join-Path $bin 'solana.exe') --version

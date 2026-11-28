@@ -13,6 +13,7 @@ Plataforma móvil de **acuerdos financieros y custodia programable** ("Escrow Ag
 | Solana CLI (Agave) | **v2.2.14** | Última release con binario Windows; usa crates `solana-*` v2, igual que Anchor 0.32.1. |
 | Rust | **1.86.0** | Toolchain host estable para Solana 2.2.x. |
 | SPL Token TS | `@solana/spl-token@0.4.13` | Peer `@solana/web3.js ^1.95.5`. |
+| `Cargo.lock` | fijado | `anchor-lang/anchor-spl = 0.32.1` exactos y `blake3 = 1.5.5` para evitar `ctutils 0.4.8` (exige Rust 1.87). No actualizar el lock sin revisar. |
 
 Instalación local (Windows, sin WSL):
 
@@ -24,7 +25,7 @@ npm install
 ## Program ID (Devnet)
 
 ```text
-Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS   # placeholder inicial
+6HpwuKiNVbDhnJEZt1qmrF2ZUw7qjP1FqyiAwhrKmLuE
 ```
 
 Antes del primer deploy:

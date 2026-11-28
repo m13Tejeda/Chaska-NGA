@@ -15,5 +15,4 @@ keypairs/
 !package.json
 !tsconfig.json
 !package-lock.json
-!target/
 !.gitignore

@@ -47,9 +47,11 @@ describe("chaski_escrow", () => {
     const tx = await connection.getTransaction(signature, {
       maxSupportedTransactionVersion: 0,
     });
+    const prefix = "Program data: ";
     for (const log of tx?.meta?.logMessages ?? []) {
+      if (!log.startsWith(prefix)) continue;
       try {
-        const decoded = program.coder.events.decode(log);
+        const decoded = program.coder.events.decode(log.slice(prefix.length));
         if (decoded && decoded.name === name) return decoded.data as T;
       } catch {
         // Not an Anchor event log; ignore.
@@ -93,6 +95,7 @@ describe("chaski_escrow", () => {
   };
 
   before(async () => {
+    await confirmAirdrop(payer.publicKey);
     await confirmAirdrop(verifier.publicKey);
     await confirmAirdrop(stranger.publicKey);
 
