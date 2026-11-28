@@ -260,7 +260,7 @@ app.post("/pacts/:id/evidence", asyncRoute(async (req, res) => {
   const payload = { path, latitude, longitude, capturedAt: new Date().toISOString() };
   await insertAuditEvent(pactId, "field_evidence", payload);
   const url = await signedSnapshotUrl(path).catch(() => null);
-  res.json({ path, url, ...payload });
+  res.json({ url, ...payload });
 }));
 
 app.post("/pacts/:id/refund/prepare", asyncRoute(async (req, res) => {

@@ -2,12 +2,19 @@
   "expo": {
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#143B2C",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "package": "com.anonymous.expo_kit_wallet",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "data": [{ "scheme": "chaski", "host": "auth" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
+      "package": "app.chaski.pactovoice",
       "predictiveBackGestureEnabled": false
     },
     "experiments": {
@@ -16,9 +23,10 @@
     },
     "icon": "./assets/images/icon.png",
     "ios": {
+      "bundleIdentifier": "app.chaski.pactovoice",
       "icon": "./assets/expo.icon"
     },
-    "name": "Expo Kit Wallet",
+    "name": "Chaski · PactoVoice",
     "orientation": "portrait",
     "plugins": [
       [
@@ -29,6 +37,21 @@
         }
       ],
       "expo-router",
+      "expo-audio",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Chaski usa tu ubicación para anclar evidencia de campo."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Chaski usa la cámara para capturar evidencia del pacto.",
+          "photosPermission": "Chaski accede a fotos para adjuntar evidencia."
+        }
+      ],
       [
         "expo-splash-screen",
         {
@@ -36,15 +59,16 @@
             "image": "./assets/images/splash-icon.png",
             "imageWidth": 76
           },
-          "backgroundColor": "#208AEF"
+          "backgroundColor": "#143B2C"
         }
       ],
       "expo-status-bar",
       "expo-font"
     ],
-    "scheme": "expo-kit-wallet",
-    "slug": "expo-kit-wallet",
+    "scheme": "chaski",
+    "slug": "chaski",
     "userInterfaceStyle": "automatic",
+    "version": "1.0.0",
     "web": {
       "favicon": "./assets/images/favicon.png",
       "output": "static"

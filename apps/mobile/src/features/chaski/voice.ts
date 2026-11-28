@@ -39,16 +39,18 @@ export function useVoice() {
 
   const speak = useCallback(async (text: string) => {
     if (!text.trim()) return
-    const response = await fetch(api.speakUrl(text), { method: 'POST' })
-    if (!response.ok) throw new Error(`TTS ${response.status}`)
-    const base64 = await response.text()
     const path = `${FileSystem.cacheDirectory}chaski-tts-${Date.now()}.mp3`
-    await FileSystem.writeAsStringAsync(path, base64.replace(/^"|"$/g, ''), {
-      encoding: FileSystem.EncodingType.Base64,
-    })
-    const player = createAudioPlayer({ uri: path })
-    player.play()
+    const result = await FileSystem.downloadAsync(api.speakUrl(text), path)
+    if (result.status !== 200) throw new Error(`TTS ${result.status}`)
+    createAudioPlayer({ uri: result.uri }).play()
   }, [])
 
   return { recorder, transcript, busy, start, stopAndTranscribe, speak }
+}
+
+/** Reproduce el MP3 que `/pacts/:id/audit` devuelve en base64. */
+export async function playBase64Mp3(base64: string): Promise<void> {
+  const path = `${FileSystem.cacheDirectory}chaski-audit-${Date.now()}.mp3`
+  await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 })
+  createAudioPlayer({ uri: path }).play()
 }

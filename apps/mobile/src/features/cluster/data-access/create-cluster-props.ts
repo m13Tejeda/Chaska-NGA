@@ -3,7 +3,7 @@ import { createClusterStore, type ClusterStore } from '@/features/cluster/data-a
 import { createMmkvCache } from '@/features/cluster/data-access/mmkv-cache'
 
 export const APP_CLUSTER_STORAGE_KEY = 'wallet-ui:cluster'
-export const APP_STORAGE_ID = 'expo-kit-wallet'
+export const APP_STORAGE_ID = 'chaski-mobile'
 
 const storage = createMMKV({ id: APP_STORAGE_ID })
 

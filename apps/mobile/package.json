@@ -1,5 +1,5 @@
 {
-  "name": "expo-kit-wallet",
+  "name": "chaski-mobile",
   "scripts": {
     "android": "expo run:android",
     "android:build": "expo prebuild -p android",
@@ -13,10 +13,11 @@
     "lint": "expo lint --fix",
     "lint:check": "expo lint",
     "start": "expo start",
+    "apk": "eas build --platform android --profile apk",
     "web": "expo start --web"
   },
-  "displayName": "Expo Kit Wallet example",
-  "description": "A Solana mobile app template with Expo, React Native, Solana Kit, Mobile Wallet Adapter actions, and Uniwind.",
+  "displayName": "Chaski · PactoVoice",
+  "description": "Escrow agéntico en Solana Devnet con MWA, Pollar, voz ElevenLabs y evidencia auditada.",
   "usecase": "Mobile",
   "keywords": [
     "expo",

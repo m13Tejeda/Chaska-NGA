@@ -1,18 +1,16 @@
-import { transact } from '@solana-mobile/mobile-wallet-adapter-protocol'
+import { getBase64Decoder, getBase64Encoder, getTransactionCodec } from '@solana/kit'
+import type { useMobileWallet } from '@wallet-ui/react-native-kit'
+
+type SignTransactions = ReturnType<typeof useMobileWallet>['signTransactions']
 
 /**
- * Firma de transacciones con Mobile Wallet Adapter real (mismo canal que usa
- * el template Wallet UI). La API prepara la tx; la clave del usuario nunca sale
- * del wallet (Phantom, Solflare, Fake Wallet).
+ * Firma con Mobile Wallet Adapter real (Phantom, Solflare, Fake Wallet) a través
+ * del conector MWA que ya monta `MobileWalletProvider`. La API prepara la tx y el
+ * backend nunca ve la clave del creador; aquí solo se envía el payload firmado.
  */
-export async function signWithMwa(base64Transaction: string): Promise<string> {
-  return transact(async (wallet) => {
-    await wallet.authorize({
-      identity: { name: 'Chaski', uri: 'https://chaski.app', icon: 'https://chaski.app/icon.png' },
-    })
-    const { signed_payloads } = await wallet.signTransactions({ payloads: [base64Transaction] })
-    const signed = signed_payloads[0]
-    if (!signed) throw new Error('El wallet no devolvió la transacción firmada')
-    return signed
-  })
+export async function signWithMwa(base64Transaction: string, signTransactions: SignTransactions): Promise<string> {
+  const bytes = getBase64Encoder().encode(base64Transaction)
+  const transaction = getTransactionCodec().decode(bytes) as Parameters<SignTransactions>[0]
+  const signed = await signTransactions(transaction)
+  return getBase64Decoder().decode(getTransactionCodec().encode(signed))
 }

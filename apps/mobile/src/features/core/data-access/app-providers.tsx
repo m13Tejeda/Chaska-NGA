@@ -8,9 +8,10 @@ import type { PropsWithChildren, ReactNode } from 'react'
 
 import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
+import { ChaskiAuthProviders } from '@/features/chaski/chaski-provider'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
-const identity: AppIdentity = { name: 'Expo Kit Wallet', uri: 'expo-kit-wallet://expo-kit-wallet' }
+const identity: AppIdentity = { name: 'Chaski · PactoVoice', uri: 'chaski://auth' }
 const queryClient = new QueryClient()
 const clusterConfig = createClusterProps()
 
@@ -33,10 +34,12 @@ function AppWalletProviders({ children }: PropsWithChildren) {
 
   return (
     <MobileWalletProvider cluster={cluster} identity={identity}>
-      <View className="flex-1 bg-white dark:bg-black">
-        {children}
-        <ShellUiThemeStatusBar />
-      </View>
+      <ChaskiAuthProviders>
+        <View className="flex-1 bg-white dark:bg-black">
+          {children}
+          <ShellUiThemeStatusBar />
+        </View>
+      </ChaskiAuthProviders>
     </MobileWalletProvider>
   )
 }

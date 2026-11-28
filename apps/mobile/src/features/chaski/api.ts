@@ -41,7 +41,15 @@ export const api = {
   health: () => request<{ ok: boolean }>('/health'),
   getPact: (id: string) => request<PactDetail>(`/pacts/${encodeURIComponent(id)}`),
   prepare: (input: Record<string, unknown>) =>
-    request<{ pactId: string; pda: string; criteriaHash: number[]; verifierAgent: string }>(
+    request<{
+      transaction: string
+      pda: string
+      vault: string
+      blockhash: string
+      pactId: string
+      criteriaHash: number[]
+      verifierAgent: string
+    }>(
       '/pacts/prepare',
       { method: 'POST', body: JSON.stringify(input) },
     ),
