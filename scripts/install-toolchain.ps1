@@ -51,12 +51,19 @@ if (-not (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe'))) {
   tar -xjf $archive -C $sdk --strip-components 1
 }
 
-# cargo-build-sbf buscarust/llvm bajo dependencies/platform-tools. Un junction
-# evita duplicar ~1.5 GB y no requiere privilegios de administrador.
+# cargo-build-sbf resuelve rust/llvm desde ~/.cache/solana/v1.47/platform-tools
+# y exige que dependencies/platform-tools apunte exactamente a esa ruta.
+# Dos junctions evitan duplicar ~1.5 GB y no requieren privilegios de admin.
+$cacheLink = Join-Path $env:USERPROFILE '.cache\solana\v1.47\platform-tools'
+if ((Test-Path $sdk) -and -not (Test-Path $cacheLink)) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $cacheLink) | Out-Null
+  New-Item -ItemType Junction -Path $cacheLink -Target $sdk | Out-Null
+}
+
 $depLink = Join-Path $sdk 'dependencies\platform-tools'
-if ((Test-Path $sdk) -and -not (Test-Path $depLink)) {
+if ((Test-Path $cacheLink) -and -not (Test-Path $depLink)) {
   New-Item -ItemType Directory -Force -Path (Split-Path $depLink) | Out-Null
-  New-Item -ItemType Junction -Path $depLink -Target $sdk | Out-Null
+  New-Item -ItemType Junction -Path $depLink -Target $cacheLink | Out-Null
 }
 
 # En Windows, cargo-build-sbf 2.2.14 comprueba `rustc`/`cargo` sin extensión
@@ -80,9 +87,34 @@ if (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe')) {
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($userPath -notlike "*$bin*") {
-  [Environment]::SetEnvironmentVariable('Path', "$userPath;$bin", 'User')
+  $userPath = "$userPath;$bin"
+  [Environment]::SetEnvironmentVariable('Path', $userPath, 'User')
 }
-$env:PATH = "$cargoBin;$bin;$env:PATH"
+
+# Los build scripts del host necesitan link.exe. Si no hay Build Tools completos,
+# reutilizamos el ScopeCppSDK que viene con Visual Studio Community.
+$scopeCandidates = @(
+  (Join-Path ${env:ProgramFiles} 'Microsoft Visual Studio\2022\Community\SDK\ScopeCppSDK\vc15'),
+  (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022\BuildTools\SDK\ScopeCppSDK\vc15'),
+  (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2019\Community\SDK\ScopeCppSDK\vc15')
+)
+$scope = $scopeCandidates | Where-Object { Test-Path (Join-Path $_ 'VC\bin\link.exe') } | Select-Object -First 1
+if ($scope) {
+  $vsBin = Join-Path $scope 'VC\bin'
+  if ($userPath -notlike "*$vsBin*") {
+    $userPath = "$userPath;$vsBin"
+    [Environment]::SetEnvironmentVariable('Path', $userPath, 'User')
+  }
+  $env:PATH = "$vsBin;$cargoBin;$bin;$env:PATH"
+  $vsLib = "$(Join-Path $scope 'VC\lib');$(Join-Path $scope 'SDK\lib')"
+  $vsInclude = "$(Join-Path $scope 'VC\include');$(Join-Path $scope 'SDK\include')"
+  [Environment]::SetEnvironmentVariable('LIB', $vsLib, 'User')
+  [Environment]::SetEnvironmentVariable('INCLUDE', $vsInclude, 'User')
+  $env:LIB = $vsLib
+  $env:INCLUDE = $vsInclude
+} else {
+  $env:PATH = "$cargoBin;$bin;$env:PATH"
+}
 
 # cargo-build-sbf otherwise tries to download its own copy of platform-tools.
 if (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe')) {

@@ -1,12 +1,12 @@
 import * as anchor from "@coral-xyz/anchor";
 import { AnchorProvider, BN, Program, Wallet } from "@coral-xyz/anchor";
 import {
+  createAssociatedTokenAccountInstruction,
   createMint,
+  createMintToInstruction,
   getAssociatedTokenAddress,
-  getOrCreateAssociatedTokenAccount,
-  mintTo,
 } from "@solana/spl-token";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { createHash } from "crypto";
 import * as assert from "assert";
 import { ChaskiEscrow } from "../target/types/chaski_escrow";
@@ -15,7 +15,15 @@ const sha256 = (value: string): number[] =>
   Array.from(createHash("sha256").update(value).digest());
 
 describe("chaski_escrow", () => {
-  const provider = anchor.AnchorProvider.env();
+  const envProvider = anchor.AnchorProvider.env();
+  // AnchorProvider.env() fija `processed`; en localnet eso hace que web3.js no
+  // detecte un blockhash nuevo y que getTransaction exija un commitment mayor.
+  // `Connection.commitment` es solo lectura, así que recreamos el provider.
+  const provider = new AnchorProvider(
+    new anchor.web3.Connection(envProvider.connection.rpcEndpoint, "confirmed"),
+    envProvider.wallet,
+    { commitment: "confirmed", preflightCommitment: "confirmed" },
+  );
   anchor.setProvider(provider);
 
   const program = anchor.workspace.ChaskiEscrow as Program<ChaskiEscrow>;
@@ -34,17 +42,37 @@ describe("chaski_escrow", () => {
 
   let mint: PublicKey;
   let creatorAta: PublicKey;
+  let workerAta: PublicKey;
 
   const balance = async (address: PublicKey): Promise<number> =>
     Number((await connection.getTokenAccountBalance(address)).value.amount);
 
-  const confirmAirdrop = async (pubkey: PublicKey) => {
-    const signature = await connection.requestAirdrop(pubkey, anchor.web3.LAMPORTS_PER_SOL);
-    await connection.confirmTransaction(signature, "confirmed");
+  const fundFromPayer = async (pubkey: PublicKey) => {
+    const tx = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: pubkey,
+        lamports: anchor.web3.LAMPORTS_PER_SOL,
+      }),
+    );
+    await provider.sendAndConfirm(tx, [payer]);
+  };
+
+  const createAta = async (owner: PublicKey): Promise<PublicKey> => {
+    const ata = await getAssociatedTokenAddress(mint, owner);
+    const ix = createAssociatedTokenAccountInstruction(payer.publicKey, ata, owner, mint);
+    await provider.sendAndConfirm(new Transaction().add(ix), [payer]);
+    return ata;
+  };
+
+  const topUpCreator = async () => {
+    const ix = createMintToInstruction(mint, creatorAta, payer.publicKey, TOPUP);
+    await provider.sendAndConfirm(new Transaction().add(ix), [payer]);
   };
 
   const eventData = async <T = any>(signature: string, name: string): Promise<T> => {
     const tx = await connection.getTransaction(signature, {
+      commitment: "confirmed",
       maxSupportedTransactionVersion: 0,
     });
     const prefix = "Program data: ";
@@ -52,19 +80,23 @@ describe("chaski_escrow", () => {
       if (!log.startsWith(prefix)) continue;
       try {
         const decoded = program.coder.events.decode(log.slice(prefix.length));
-        if (decoded && decoded.name === name) return decoded.data as T;
+        if (decoded && decoded.name.toLowerCase() === name.toLowerCase()) {
+          return decoded.data as T;
+        }
       } catch {
         // Not an Anchor event log; ignore.
       }
     }
-    assert.fail(`Event ${name} was not emitted in ${signature}`);
+    assert.fail(
+      `Event ${name} was not emitted in ${signature}. Logs: ${JSON.stringify(tx?.meta?.logMessages ?? [])}`,
+    );
   };
 
   const setupPact = async (
     deadlineOffsetSeconds: number,
     verifierKey: PublicKey = verifier.publicKey,
   ) => {
-    await mintTo(connection, payer, mint, creatorAta, payer, TOPUP);
+    await topUpCreator();
 
     const pactId = `p-${Date.now().toString(36)}-${counter++}`.slice(0, 32);
     const [pda] = PublicKey.findProgramAddressSync(
@@ -95,13 +127,14 @@ describe("chaski_escrow", () => {
   };
 
   before(async () => {
-    await confirmAirdrop(payer.publicKey);
-    await confirmAirdrop(verifier.publicKey);
-    await confirmAirdrop(stranger.publicKey);
+    // El validator precarga el wallet del provider con SOL; el faucet local
+    // tiene rate limit y no es necesario para los firmantes de los tests.
+    await fundFromPayer(verifier.publicKey);
+    await fundFromPayer(stranger.publicKey);
 
     mint = await createMint(connection, payer, payer.publicKey, null, 6);
-    creatorAta = (await getOrCreateAssociatedTokenAccount(connection, payer, mint, payer.publicKey))
-      .address;
+    creatorAta = await createAta(payer.publicKey);
+    workerAta = await createAta(worker.publicKey);
   });
 
   it("creates a funded pact at the expected PDA and stores the criteria hash", async () => {
@@ -121,8 +154,6 @@ describe("chaski_escrow", () => {
 
   it("releases the vault to the worker when the verifier approves", async () => {
     const { pda, vault } = await setupPact(3600);
-    const workerAta = (await getOrCreateAssociatedTokenAccount(connection, payer, mint, worker.publicKey))
-      .address;
 
     const signature = await program.methods
       .recordAuditAndRelease(evidenceHash, true)
@@ -150,8 +181,6 @@ describe("chaski_escrow", () => {
 
   it("rejects a signature from an unknown verifier and keeps funds locked", async () => {
     const { pda, vault } = await setupPact(3600);
-    const workerAta = (await getOrCreateAssociatedTokenAccount(connection, payer, mint, worker.publicKey))
-      .address;
 
     await assert.rejects(
       program.methods
@@ -173,9 +202,8 @@ describe("chaski_escrow", () => {
 
   it("records a rejected audit without moving funds", async () => {
     const { pda, vault } = await setupPact(3600);
-    const workerAta = (await getOrCreateAssociatedTokenAccount(connection, payer, mint, worker.publicKey))
-      .address;
     const rejectHash = sha256("evidence: negative verdict");
+    const workerBefore = await balance(workerAta);
 
     const signature = await program.methods
       .recordAuditAndRelease(rejectHash, false)
@@ -192,7 +220,7 @@ describe("chaski_escrow", () => {
     const event = await eventData<{ evidenceHash: number[] }>(signature, "AuditRejected");
     assert.deepEqual(Array.from(event.evidenceHash), rejectHash);
     assert.equal(await balance(vault), AMOUNT);
-    assert.equal(await balance(workerAta), 0);
+    assert.equal(await balance(workerAta), workerBefore);
 
     const account = await program.account.pactAccount.fetch(pda);
     assert.ok("pending" in (account.status as any));
@@ -203,7 +231,7 @@ describe("chaski_escrow", () => {
     const { pda, vault } = await setupPact(1);
     const before = await balance(creatorAta);
 
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await new Promise((resolve) => setTimeout(resolve, 5000));
 
     const signature = await program.methods
       .refundExpired()

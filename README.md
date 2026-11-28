@@ -2,7 +2,7 @@
 
 Plataforma móvil de **acuerdos financieros y custodia programable** ("Escrow Agéntico") sobre **Solana Devnet**. Un pacto se crea por voz o QR, se financia con SPL Tokens en una vault PDA, y solo se libera cuando un agente verificador publica evidencia auditada (Firecrawl + Gemini), con voz en español (ElevenLabs) y sincronización en Supabase.
 
-> **Estado:** Fase 1 (contrato Anchor + tests) en progreso. Las fases 2-4 se agregan con compuerta de verificación entre cada una.
+> **Estado:** Fase 1 (contrato Anchor + tests) en verificación final en Windows; Fase 2 (API + Supabase) implementada y con tests locales en verde. Las fases 3-4 se agregan con compuerta de verificación entre cada una.
 
 ## Versiones alineadas (compatibilidad verificada)
 
@@ -53,9 +53,36 @@ npm run build
 npm test
 ```
 
+En Windows, `npm test` usa `scripts/test-localnet.ps1`: arranca `solana-test-validator` con `--log` (evita el symlink que exige privilegios), precarga el `.so` con `--bpf-program` y ejecuta la suite con `anchor test --skip-local-validator --skip-deploy`. No depende del faucet: el wallet del provider ya nace fondeado y los firmantes secundarios se fondean por transferencia.
+
 ## Configuración
 
 Copiar `.env.example` a `.env` y completar. Las claves ya entregadas para el hackathon se guardan **solo** en `.env` local (ignorado por git): Firecrawl (v2 con fallback v1), ElevenLabs (STT/TTS) y Pollar testnet. **Rotarlas al terminar el evento.**
+
+### Fase 2: API y Supabase
+
+```powershell
+supabase db push                 # aplica supabase/migrations/001_initial_schema.sql
+npm run build --prefix apps/api  # tsc, sin salida
+npm test --prefix apps/api       # 6 tests locales, sin keys ni red
+npm run dev --prefix apps/api    # http://localhost:3001
+```
+
+Endpoints principales:
+
+| Método | Ruta | Función |
+|---|---|---|
+| `GET` | `/health` | Estado del servicio; nunca devuelve secretos. |
+| `POST` | `/voice/transcribe` | STT real con ElevenLabs `scribe_v2`. |
+| `POST` | `/voice/speak` | TTS en español; devuelve MP3. |
+| `GET` | `/voice/agent-url` | Signed URL efímera de ElevenAgents. |
+| `POST` | `/pacts/prepare` | Calcula `criteria_hash`, deriva PDA/vault y guarda el pacto. |
+| `POST` | `/pacts/submit` | Envía la tx ya firmada por MWA. |
+| `GET` | `/pacts/:id` | Pacto, evidencia y URL firmada del snapshot. |
+| `POST` | `/pacts/:id/audit` | Firecrawl → Gemini → Storage → firma Anchor → TTS opcional. |
+| `POST` | `/pacts/:id/refund/prepare` | Prepara el refund para que lo firme el creador. |
+
+El contenido scrapeado se trata como **datos hostiles** dentro de `<untrusted_evidence>`; nunca se concatena al system prompt. Firecrawl v2 usa `checkPromptInjection`, `storeInCache:false` y `zeroDataRetention` configurable; la heurística local y el esquema estricto de Gemini son defensas adicionales.
 
 Roadmap:
 

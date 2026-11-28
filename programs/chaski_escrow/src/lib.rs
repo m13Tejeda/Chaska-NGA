@@ -90,12 +90,12 @@ pub mod chaski_escrow {
         let bump = [pact.bump];
 
         if approved {
-            let signer_seeds: &[&[u8]] = &[
+            let signer_seeds: &[&[&[u8]]] = &[&[
                 b"pact",
                 creator.as_ref(),
                 pact_id.as_bytes(),
                 &bump,
-            ];
+            ]];
             token::transfer(
                 CpiContext::new_with_signer(
                     ctx.accounts.token_program.to_account_info(),
@@ -144,12 +144,12 @@ pub mod chaski_escrow {
         let creator = pact.creator;
         let amount = pact.amount;
         let bump = [pact.bump];
-        let signer_seeds: &[&[u8]] = &[
+        let signer_seeds: &[&[&[u8]]] = &[&[
             b"pact",
             creator.as_ref(),
             pact_id.as_bytes(),
             &bump,
-        ];
+        ]];
 
         token::transfer(
             CpiContext::new_with_signer(

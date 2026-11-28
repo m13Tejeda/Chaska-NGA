@@ -4,9 +4,9 @@
   "private": true,
   "description": "Chaski / PactoVoice - programmable escrow on Solana Devnet",
   "scripts": {
-    "build": "anchor build -- --skip-tools-install",
-    "test": "anchor test -- --skip-tools-install",
-    "test:anchor": "ts-mocha -p ./tsconfig.json tests/**/*.ts --exit",
+    "build": "anchor build",
+    "test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-localnet.ps1",
+    "test:anchor": "ts-mocha -p ./tsconfig.json tests/**/*.ts --exit --timeout 60000",
     "keys:sync": "anchor keys sync",
     "keys:new": "solana-keygen new --no-bip39-passphrase --force -o target/deploy/chaski_escrow-keypair.json"
   },

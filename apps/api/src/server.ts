@@ -258,12 +258,25 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(status).json({ error: message.slice(0, 500) });
 });
 
-const server = app.listen(config.port, () => {
-  log("info", `API lista en :${config.port} (verifier: ${process.env.VERIFIER_KEYPAIR_PATH ? "configurado" : "sin configurar"})`);
-});
+let activeServer: ReturnType<typeof app.listen> | null = null;
+
+/** Arranca la API; los tests pueden pedir el puerto 0 y cerrarla después. */
+export function listenApi(port = config.port): ReturnType<typeof app.listen> {
+  if (activeServer) return activeServer;
+  activeServer = app.listen(port, () => {
+    log("info", `API lista en :${port} (verifier: ${process.env.VERIFIER_KEYPAIR_PATH ? "configurado" : "sin configurar"})`);
+  });
+  return activeServer;
+}
 
 export function closeApi(): Promise<void> {
+  if (!activeServer) return Promise.resolve();
+  const server = activeServer;
+  activeServer = null;
   return new Promise((resolve) => server.close(() => resolve()));
 }
+
+// `npm start` levanta el puerto; los tests importan la app con autolisten=0.
+if (process.env.CHASKI_API_AUTOLISTEN !== "0") listenApi();
 
 export { app, detectPromptInjection };
