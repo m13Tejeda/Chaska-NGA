@@ -1,0 +1,28 @@
+{
+  "name": "chaski-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chaski audit API: ElevenLabs STT/TTS, Gemini, Firecrawl, Supabase, Anchor",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "0.32.1",
+    "@solana/spl-token": "0.4.13",
+    "@solana/web3.js": "1.99.0",
+    "@supabase/supabase-js": "2.57.4",
+    "dotenv": "16.6.1",
+    "express": "4.21.2",
+    "multer": "2.0.2"
+  },
+  "devDependencies": {
+    "@types/express": "4.17.23",
+    "@types/multer": "2.0.0",
+    "@types/node": "20.19.9",
+    "tsx": "4.20.3",
+    "typescript": "5.9.2"
+  }
+}

@@ -51,6 +51,25 @@ if (-not (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe'))) {
   tar -xjf $archive -C $sdk --strip-components 1
 }
 
+# cargo-build-sbf buscarust/llvm bajo dependencies/platform-tools. Un junction
+# evita duplicar ~1.5 GB y no requiere privilegios de administrador.
+$depLink = Join-Path $sdk 'dependencies\platform-tools'
+if ((Test-Path $sdk) -and -not (Test-Path $depLink)) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $depLink) | Out-Null
+  New-Item -ItemType Junction -Path $depLink -Target $sdk | Out-Null
+}
+
+# En Windows, cargo-build-sbf 2.2.14 comprueba `rustc`/`cargo` sin extensión
+# aunque los ejecutables sean .exe. Hardlinks satisfacen esa comprobación.
+$rustBin = Join-Path $sdk 'rust\bin'
+foreach ($name in @('rustc', 'cargo')) {
+  $source = Join-Path $rustBin "$name.exe"
+  $alias = Join-Path $rustBin $name
+  if ((Test-Path $source) -and -not (Test-Path $alias)) {
+    New-Item -ItemType HardLink -Path $alias -Target $source | Out-Null
+  }
+}
+
 # cargo-build-sbf invokes rustup with the `+solana` toolchain override.
 $rustupExe = Join-Path $env:USERPROFILE '.cargo\bin\rustup.exe'
 if (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe')) {
@@ -64,6 +83,12 @@ if ($userPath -notlike "*$bin*") {
   [Environment]::SetEnvironmentVariable('Path', "$userPath;$bin", 'User')
 }
 $env:PATH = "$cargoBin;$bin;$env:PATH"
+
+# cargo-build-sbf otherwise tries to download its own copy of platform-tools.
+if (Test-Path (Join-Path $sdk 'rust\bin\rustc.exe')) {
+  [Environment]::SetEnvironmentVariable('SBF_SDK_PATH', $sdk, 'User')
+  $env:SBF_SDK_PATH = $sdk
+}
 
 Write-Output "TOOLCHAIN_BIN=$bin"
 & (Join-Path $bin 'solana.exe') --version

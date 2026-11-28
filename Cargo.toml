@@ -1,6 +1,7 @@
 [workspace]
+# Ruta explícita: el wildcard `programs/*` falla en Windows (os error 123).
 members = [
-    "programs/*"
+    "programs/chaski_escrow"
 ]
 resolver = "2"
 
