@@ -1,0 +1,25 @@
+{
+  "name": "chaski-solana",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chaski / PactoVoice - programmable escrow on Solana Devnet",
+  "scripts": {
+    "build": "anchor build",
+    "test": "anchor test",
+    "test:anchor": "ts-mocha -p ./tsconfig.json tests/**/*.ts --exit",
+    "keys:sync": "anchor keys sync",
+    "keys:new": "solana-keygen new --no-bip39-passphrase --force -o target/deploy/chaski_escrow-keypair.json"
+  },
+  "devDependencies": {
+    "@coral-xyz/anchor": "0.32.1",
+    "@solana/spl-token": "0.4.13",
+    "@solana/web3.js": "1.99.0",
+    "@types/mocha": "10.0.6",
+    "@types/node": "20.14.10",
+    "mocha": "10.8.2",
+    "prettier": "3.3.3",
+    "ts-mocha": "10.0.0",
+    "ts-node": "10.9.2",
+    "typescript": "5.5.4"
+  }
+}
