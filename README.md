@@ -1,4 +1,4 @@
-# Chaski / PactoVoice
+# Chaski-NGA / PactoVoice
 
 Plataforma móvil de **acuerdos financieros y custodia programable** ("Escrow Agéntico") sobre **Solana Devnet**. Un pacto se crea por voz o QR, se financia con SPL Tokens en una vault PDA, y solo se libera cuando un agente verificador publica evidencia auditada (Firecrawl + Gemini), con voz en español (ElevenLabs) y sincronización en Supabase.
 
