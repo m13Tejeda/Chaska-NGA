@@ -13,6 +13,7 @@ import {
   listEvidence,
   patchPact,
   signedSnapshotUrl,
+  uploadPhoto,
   uploadSnapshot,
 } from "./lib/supabase";
 import { prepareCreatePact, prepareRefund, recordAudit, submitSignedTransaction, verifierPublicKey } from "./lib/solana";
@@ -242,6 +243,24 @@ app.post("/pacts/:id/audit", asyncRoute(async (req, res) => {
     response.audioBase64 = (await synthesizeSpanish(verdictSpeech(result, pact.id))).toString("base64");
   }
   res.json(response);
+}));
+
+/** Evidencia de campo: foto + geolocalización capturadas en la app nativa. */
+app.post("/pacts/:id/evidence", asyncRoute(async (req, res) => {
+  requireEnv(["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]);
+  const pactId = validPactId(req.params.id);
+  await getPact(pactId);
+  const photoBase64 = String(req.body?.photoBase64 ?? "");
+  const latitude = Number(req.body?.latitude);
+  const longitude = Number(req.body?.longitude);
+  if (!photoBase64 || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new HttpError(400, "Faltan photoBase64, latitude o longitude");
+  }
+  const path = await uploadPhoto(pactId, Buffer.from(photoBase64, "base64"));
+  const payload = { path, latitude, longitude, capturedAt: new Date().toISOString() };
+  await insertAuditEvent(pactId, "field_evidence", payload);
+  const url = await signedSnapshotUrl(path).catch(() => null);
+  res.json({ path, url, ...payload });
 }));
 
 app.post("/pacts/:id/refund/prepare", asyncRoute(async (req, res) => {

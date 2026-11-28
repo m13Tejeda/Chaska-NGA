@@ -62,6 +62,16 @@ export async function uploadSnapshot(pactId: string, bytes: Buffer): Promise<str
   return path;
 }
 
+/** Foto tomada en el móvil: se guarda en Storage y se referencia desde audit_events. */
+export async function uploadPhoto(pactId: string, bytes: Buffer): Promise<string> {
+  const path = `${pactId}/photo-${Date.now()}.jpg`;
+  const { error } = await db().storage
+    .from(config.supabaseBucket)
+    .upload(path, bytes, { contentType: "image/jpeg", upsert: false });
+  if (error) throw new Error(`Supabase Storage (foto): ${error.message}`);
+  return path;
+}
+
 export async function signedSnapshotUrl(path: string, expiresIn = 3600): Promise<string> {
   const { data, error } = await db().storage.from(config.supabaseBucket).createSignedUrl(path, expiresIn);
   if (error || !data) throw new Error(`Signed URL: ${error?.message ?? "sin URL"}`);
