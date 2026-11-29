@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { IconBriefcase, IconGlobe, IconReceipt, IconShieldCheck, IconUser } from "@/components/Icons";
+import { IconBriefcase, IconGlobe, IconShieldCheck, IconUser } from "@/components/Icons";
 import { getStoredAuth, subscribeAuthChange, type AuthSession } from "@/lib/auth";
 
 export default function TopNav() {
@@ -38,10 +38,6 @@ export default function TopNav() {
             <a href="/" className="nav-link">
               {isFreelancer ? <IconBriefcase size={15} /> : <IconUser size={15} />}
               Mi Panel
-            </a>
-            <a href="/pact/demo-pacto" className="nav-link">
-              <IconReceipt size={15} />
-              Recibo oficial
             </a>
             <a href="/demo-target" className="nav-link">
               <IconGlobe size={15} />

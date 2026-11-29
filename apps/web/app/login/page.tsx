@@ -316,13 +316,13 @@ export default function LoginPage() {
             </button>
 
             <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--border)", textAlign: "center", fontSize: 12.5, color: "var(--ink-muted)" }}>
-              Acceso rápido de evaluación:{" "}
+              Acceso rápido:{" "}
               <button
                 type="button"
                 onClick={() => { loginAsDemoRole("company"); redirectAfterLogin(); }}
                 style={{ background: "none", border: 0, color: "var(--accent)", fontWeight: 600, cursor: "pointer", padding: "0 4px" }}
               >
-                Empresa (Carlos)
+                Empresa demo
               </button>
               ·
               <button
@@ -330,7 +330,7 @@ export default function LoginPage() {
                 onClick={() => { loginAsDemoRole("freelancer"); redirectAfterLogin(); }}
                 style={{ background: "none", border: 0, color: "var(--accent)", fontWeight: 600, cursor: "pointer", padding: "0 4px" }}
               >
-                Freelancer (Lucía)
+                Freelancer demo
               </button>
             </div>
           </form>
@@ -360,12 +360,12 @@ export default function LoginPage() {
 
             <div className="grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div><label className="field-label">Correo</label><input className="input-field" type="email" required value={signup.email} onChange={(e) => set("email", e.target.value)} /></div>
-              <div><label className="field-label">Teléfono (E.164)</label><input className="input-field" placeholder="+51987654321" required value={signup.phoneE164} onChange={(e) => set("phoneE164", e.target.value)} /></div>
-              <div><label className="field-label">Contraseña (mín. 10)</label><input className="input-field" type="password" minLength={10} required value={signup.password} onChange={(e) => set("password", e.target.value)} /></div>
+              <div><label className="field-label">Teléfono</label><input className="input-field" placeholder="+51987654321" required value={signup.phoneE164} onChange={(e) => set("phoneE164", e.target.value)} /></div>
+              <div><label className="field-label">Contraseña</label><input className="input-field" type="password" minLength={10} required value={signup.password} onChange={(e) => set("password", e.target.value)} /></div>
               <div><label className="field-label">Confirmar contraseña</label><input className="input-field" type="password" minLength={10} required value={signup.confirmPassword} onChange={(e) => set("confirmPassword", e.target.value)} /></div>
               <div style={{ gridColumn: "1 / -1" }}><label className="field-label">Nombre completo legal</label><input className="input-field" required value={signup.fullName} onChange={(e) => set("fullName", e.target.value)} /></div>
               <div><label className="field-label">Fecha de nacimiento</label><input className="input-field" type="date" required value={signup.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} /></div>
-              <div><label className="field-label">Nacionalidad (ISO-2)</label><input className="input-field" maxLength={2} required value={signup.nationality} onChange={(e) => set("nationality", e.target.value.toUpperCase())} /></div>
+              <div><label className="field-label">Nacionalidad</label><input className="input-field" maxLength={2} required value={signup.nationality} onChange={(e) => set("nationality", e.target.value.toUpperCase())} /></div>
               <div>
                 <label className="field-label">Documento</label>
                 <select className="input-field" value={signup.documentType} onChange={(e) => set("documentType", e.target.value)}>
@@ -377,7 +377,7 @@ export default function LoginPage() {
                 </select>
               </div>
               <div><label className="field-label">N° documento</label><input className="input-field" required value={signup.documentNumber} onChange={(e) => set("documentNumber", e.target.value)} /></div>
-              <div><label className="field-label">País doc. (ISO-2)</label><input className="input-field" maxLength={2} required value={signup.documentCountry} onChange={(e) => set("documentCountry", e.target.value.toUpperCase())} /></div>
+              <div><label className="field-label">País del documento</label><input className="input-field" maxLength={2} required value={signup.documentCountry} onChange={(e) => set("documentCountry", e.target.value.toUpperCase())} /></div>
               <div><label className="field-label">Ocupación</label><input className="input-field" required value={signup.occupation} onChange={(e) => set("occupation", e.target.value)} /></div>
               <div>
                 <label className="field-label">Origen de fondos</label>
@@ -390,7 +390,7 @@ export default function LoginPage() {
                   <option value="other">Otro</option>
                 </select>
               </div>
-              <div><label className="field-label">País residencia (ISO-2)</label><input className="input-field" maxLength={2} required value={signup.addressCountry} onChange={(e) => set("addressCountry", e.target.value.toUpperCase())} /></div>
+              <div><label className="field-label">País de residencia</label><input className="input-field" maxLength={2} required value={signup.addressCountry} onChange={(e) => set("addressCountry", e.target.value.toUpperCase())} /></div>
               <div style={{ gridColumn: "1 / -1" }}><label className="field-label">Dirección</label><input className="input-field" required value={signup.addressLine1} onChange={(e) => set("addressLine1", e.target.value)} /></div>
               <div><label className="field-label">Ciudad</label><input className="input-field" required value={signup.addressCity} onChange={(e) => set("addressCity", e.target.value)} /></div>
               <div><label className="field-label">Estado / Región</label><input className="input-field" value={signup.addressState} onChange={(e) => set("addressState", e.target.value)} /></div>
@@ -399,14 +399,14 @@ export default function LoginPage() {
             <div style={{ marginTop: 12, display: "grid", gap: 6, fontSize: 13 }}>
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input type="checkbox" checked={signup.pepDeclared} onChange={(e) => set("pepDeclared", e.target.checked)} />
-                <span>Soy Persona Expuesta Políticamente (PEP)</span>
+                <span>Soy Persona Expuesta Políticamente</span>
               </label>
               {signup.pepDeclared ? (
                 <input className="input-field" placeholder="Indica cargo o relación PEP" required value={signup.pepDetails} onChange={(e) => set("pepDetails", e.target.value)} />
               ) : null}
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input type="checkbox" checked={signup.captchaChecked} onChange={(e) => set("captchaChecked", e.target.checked)} />
-                <span>Confirmo que soy una persona real (anti-bot)</span>
+                <span>Confirmo que soy una persona real</span>
               </label>
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input type="checkbox" checked={signup.termsAccepted} onChange={(e) => set("termsAccepted", e.target.checked)} />
@@ -414,7 +414,7 @@ export default function LoginPage() {
               </label>
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input type="checkbox" checked={signup.privacyAccepted} onChange={(e) => set("privacyAccepted", e.target.checked)} />
-                <span>Acepto la Política de Privacidad (KYC)</span>
+                <span>Acepto la Política de Privacidad</span>
               </label>
             </div>
 

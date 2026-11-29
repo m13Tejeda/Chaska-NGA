@@ -292,7 +292,7 @@ function AuthenticatedPactView({ id, session }: { id: string; session: AuthSessi
       {liveAudio ? (
         <div className="card">
           <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <IconVolume size={15} /> Dictamen hablado del Bot Verificador IA (ElevenLabs)
+            <IconVolume size={15} /> Dictamen hablado del Bot Verificador IA
           </span>
           <audio controls autoPlay src={`data:audio/mpeg;base64,${liveAudio}`} style={{ width: "100%" }} />
         </div>
@@ -400,7 +400,7 @@ function AuthenticatedPactView({ id, session }: { id: string; session: AuthSessi
       <details className="tech-drawer">
         <summary>
           <IconLock size={15} />
-          Ver prueba criptográfica en Blockchain Solana y SHA-256 (Modo Técnico / Jurado)
+          Ver prueba criptográfica en Blockchain Solana y SHA-256
           {hashVerified ? <span className="badge" style={{ marginLeft: "auto" }}>SHA-256 verificado</span> : null}
         </summary>
         <div style={{ marginTop: 14 }}>

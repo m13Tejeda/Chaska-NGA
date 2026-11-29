@@ -198,7 +198,7 @@ function AuthenticatedPortal({ session }: { session: AuthSession }) {
           <div className="card">
             <h2 style={{ marginTop: 0 }}>Crear nuevo pedido y depositar en bóveda</h2>
             <div style={{ marginBottom: 12 }}>
-              <label className="field-label">Describe qué necesitas (la IA arma los requisitos por ti)</label>
+              <label className="field-label">Describe qué necesitas</label>
               <textarea
                 className="input-field"
                 rows={2}
@@ -218,13 +218,13 @@ function AuthenticatedPortal({ session }: { session: AuthSession }) {
                 <input className="input-field" value={title} onChange={(e) => setTitle(e.target.value)} />
               </div>
               <div>
-                <label className="field-label">Pago a proteger (USD)</label>
+                <label className="field-label">Pago a proteger en USD</label>
                 <input className="input-field" value={amountUsd} onChange={(e) => setAmountUsd(e.target.value)} />
               </div>
             </div>
 
             <div style={{ marginBottom: 12 }}>
-              <label className="field-label">Condiciones obligatorias que verificará el Bot IA (1 por línea)</label>
+              <label className="field-label">Condiciones obligatorias que verificará el Bot IA</label>
               <textarea
                 className="input-field"
                 rows={3}
@@ -301,13 +301,13 @@ function AuthenticatedPortal({ session }: { session: AuthSession }) {
       {/* MÉTRICAS DE FREELANCER */}
       <div className="flow-boxes">
         <div className="flow-box active">
-          <span className="label">Disponible por cobrar (en bóveda)</span>
+          <span className="label">Disponible por cobrar</span>
           <div className="amount-num" style={{ marginTop: 4, color: "var(--accent-hover)" }}>
             ${totalInVault.toFixed(2)} USD
           </div>
         </div>
         <div className="flow-box">
-          <span className="label">Trabajos pendientes de entrega</span>
+          <span className="label">Trabajos pendientes</span>
           <div className="amount-num" style={{ marginTop: 4 }}>{activeCount} pedidos</div>
         </div>
         <div className="flow-box">
@@ -317,7 +317,7 @@ function AuthenticatedPortal({ session }: { session: AuthSession }) {
       </div>
 
       {/* LISTA DE PEDIDOS ASIGNADOS AL FREELANCER */}
-      <h2>Pedidos Asignados (Entra para entregar y solicitar revisión del Bot IA)</h2>
+      <h2>Pedidos Asignados</h2>
       {pacts.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0 }}>No hay pedidos asignados en este momento.</p>
