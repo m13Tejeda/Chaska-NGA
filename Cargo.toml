@@ -10,6 +10,9 @@ overflow-checks = true
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+# Keep the deployed program small: program rent is paid per byte on Devnet.
+opt-level = "z"
+strip = "symbols"
 
 [profile.release.build-override]
 opt-level = 3

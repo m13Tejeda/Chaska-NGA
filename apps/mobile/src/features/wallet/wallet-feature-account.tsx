@@ -11,6 +11,7 @@ import { useGetPrimarySkrDomain } from '@/features/wallet/data-access/use-get-pr
 import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { formatError } from '@/features/wallet/util/format-error'
+import { SEEKER_BADGE_LABEL } from '@/features/wallet/util/seeker-badge'
 
 const WALLET_DISCONNECT_TOAST_ID = 'wallet-disconnect-error'
 
@@ -64,7 +65,7 @@ export function WalletFeatureAccount({ account, disconnect }: { account: Account
       </Card.Description>
       {isSeekerVerified ? (
         <Chip className="self-start" color="success" size="sm" variant="soft">
-          Seeker verified
+          {SEEKER_BADGE_LABEL}
         </Chip>
       ) : null}
     </Card>

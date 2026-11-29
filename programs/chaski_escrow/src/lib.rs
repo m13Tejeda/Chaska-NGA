@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 
-declare_id!("6HpwuKiNVbDhnJEZt1qmrF2ZUw7qjP1FqyiAwhrKmLuE");
+declare_id!("Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a");
 
 pub const MAX_PACT_ID_LEN: usize = 32;
 pub const HASH_LEN: usize = 32;
@@ -52,7 +52,7 @@ pub mod chaski_escrow {
         pact.deadline = deadline;
         pact.criteria_hash = criteria_hash;
         pact.evidence_hash = [0u8; HASH_LEN];
-        pact.status = PactStatus::Pending;
+        pact.status = PactStatus::Funded;
         pact.bump = ctx.bumps.pact;
 
         emit!(PactCreated {
@@ -79,7 +79,7 @@ pub mod chaski_escrow {
             signer_key == pact.verifier_agent || signer_key == pact.creator,
             EscrowError::UnauthorizedSigner
         );
-        require!(pact.status == PactStatus::Pending, EscrowError::InvalidStatus);
+        require!(pact.status == PactStatus::Funded, EscrowError::InvalidStatus);
 
         pact.evidence_hash = evidence_hash;
         let pact_key = pact.key();
@@ -118,6 +118,7 @@ pub mod chaski_escrow {
                 timestamp: Clock::get()?.unix_timestamp,
             });
         } else {
+            pact.status = PactStatus::RejectedAudit;
             emit!(AuditRejected {
                 pact_id,
                 pact: pact_key,
@@ -130,14 +131,14 @@ pub mod chaski_escrow {
     }
 
     /// Returns all funds to the creator after the deadline. Only the creator
-    /// may call it, and only while the pact is still pending.
+    /// may call it, and only while the pact is still funded.
     pub fn refund_expired(ctx: Context<RefundExpired>) -> Result<()> {
         let pact = &mut ctx.accounts.pact;
         require!(
             Clock::get()?.unix_timestamp > pact.deadline,
             EscrowError::NotExpired
         );
-        require!(pact.status == PactStatus::Pending, EscrowError::InvalidStatus);
+        require!(pact.status == PactStatus::Funded, EscrowError::InvalidStatus);
 
         let pact_id = pact.pact_id.clone();
         let pact_key = pact.key();
@@ -277,7 +278,8 @@ pub struct PactAccount {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace, Debug)]
 pub enum PactStatus {
-    Pending,
+    Funded,
+    RejectedAudit,
     Released,
     Refunded,
 }

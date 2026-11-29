@@ -1,3 +1,4 @@
+import type { Address } from '@solana/kit'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useState } from 'react'
 import { Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
@@ -5,6 +6,8 @@ import QRCode from 'react-native-qrcode-svg'
 
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ShellUiPageHeader as PageHeader } from '@/features/shell/ui/shell-ui-page-header'
+import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
+import { SEEKER_BADGE_LABEL } from '@/features/wallet/util/seeker-badge'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 
 import { api, type PactDetail } from './api'
@@ -12,12 +15,10 @@ import { chaskiConfig } from './config'
 import { captureFieldEvidence } from './evidence'
 import { signWithMwa } from './mwa'
 import { hasPollar, PollarPanel } from './pollar-panel'
+import { SolanaPayQrScanner } from './qr-scanner'
 import { usePactRealtime } from './realtime'
-import { solanaPayUrl } from './solana-pay'
+import { parseSolanaPayUri, solanaPayUrl, type ParsedSolanaPay } from './solana-pay'
 import { playBase64Mp3, useVoice } from './voice'
-
-/** USDC en Devnet (6 decimales): 10000 = 0,01 USDC. */
-const DEVNET_USDC = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'
 
 export function ChaskiFeature() {
   const wallet = useMobileWallet()
@@ -31,7 +32,9 @@ export function ChaskiFeature() {
   const [initial, setInitial] = useState<PactDetail | null>(null)
   const [message, setMessage] = useState('Conecta MWA y crea tu primer pacto.')
   const [busy, setBusy] = useState(false)
-  const { pact, evidence, realtimeEnabled } = usePactRealtime(pactId, initial)
+  const [scannerVisible, setScannerVisible] = useState(false)
+  const [scannedPay, setScannedPay] = useState<ParsedSolanaPay | null>(null)
+  const { pact, evidence, snapshotUrl, realtimeEnabled } = usePactRealtime(pactId, initial)
 
   async function run(label: string, action: () => Promise<void>) {
     setBusy(true)
@@ -53,7 +56,7 @@ export function ChaskiFeature() {
         pactId: id,
         creator: wallet.account.address,
         worker: worker.trim(),
-        mint: DEVNET_USDC,
+        mint: chaskiConfig.usdcMint,
         amount: Number(amount),
         deadline: Math.floor(Date.now() / 1000) + Number(days) * 86_400,
         criteria: { description: criteria.trim(), transcript: voice.transcript || null },
@@ -101,6 +104,17 @@ export function ChaskiFeature() {
       setMessage(`Evidencia de campo guardada: ${saved.path ?? saved.url ?? 'ok'}`)
     })
 
+  const handleSolanaPayScan = (uri: string) => {
+    try {
+      const parsed = parseSolanaPayUri(uri)
+      setScannedPay(parsed)
+      if (parsed.pactId) setPactId(parsed.pactId)
+      setMessage(`QR Solana Pay leído · recipient ${parsed.recipient}`)
+    } catch (error) {
+      setMessage(`QR no válido: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   const payUrl = solanaPayUrl({
     amount,
     label: 'Chaski',
@@ -117,9 +131,14 @@ export function ChaskiFeature() {
       <View style={styles.card}>
         <Text style={styles.label}>Wallet MWA</Text>
         {wallet.account ? (
-          <Text style={styles.value}>{wallet.account.address}</Text>
+          <>
+            <Text style={styles.value}>{wallet.account.address}</Text>
+            <SeekerBadge address={wallet.account.address} />
+          </>
         ) : (
-          <WalletUiConnectButton connect={wallet.connect}>Conectar Phantom / Solflare / Fake Wallet</WalletUiConnectButton>
+          <WalletUiConnectButton connect={wallet.connect}>
+            Conectar Phantom / Solflare / Fake Wallet
+          </WalletUiConnectButton>
         )}
         <Text style={styles.hint}>Realtime {realtimeEnabled ? 'activo (Supabase)' : 'no configurado'}</Text>
       </View>
@@ -158,6 +177,13 @@ export function ChaskiFeature() {
           <Action disabled={busy || !pactId} label="Foto + GPS" onPress={captureEvidence} />
           <Action disabled={busy || !pactId} label="Refund tras deadline" onPress={refundPact} />
         </View>
+        {snapshotUrl ? (
+          <TouchableOpacity
+            onPress={() => void Linking.openURL(snapshotUrl).catch(() => setMessage('No se pudo abrir el snapshot'))}
+          >
+            <Text style={styles.link}>Ver snapshot</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {hasPollar ? (
@@ -183,12 +209,30 @@ export function ChaskiFeature() {
         ) : (
           <Text style={styles.hint}>Configura EXPO_PUBLIC_SOLANA_PAY_RECIPIENT para generar el QR.</Text>
         )}
+        <Action label="Escanear QR Solana Pay" onPress={() => setScannerVisible(true)} />
+        {scannedPay ? (
+          <View style={styles.scanned}>
+            <Text style={styles.label}>QR leído</Text>
+            <Text style={styles.value}>Recipient: {scannedPay.recipient}</Text>
+            {scannedPay.amount ? <Text style={styles.hint}>Amount: {scannedPay.amount}</Text> : null}
+            {scannedPay.pactId ? <Text style={styles.hint}>Pacto: {scannedPay.pactId}</Text> : null}
+            <Action
+              label="Usar recipient como beneficiario"
+              onPress={() => {
+                setWorker(scannedPay.recipient)
+                setMessage(`Beneficiario actualizado desde QR: ${scannedPay.recipient}`)
+              }}
+            />
+          </View>
+        ) : null}
       </View>
 
       {pact ? (
         <View style={styles.card}>
           <Text style={styles.section}>Estado on-chain</Text>
-          <Text style={styles.value}>{pact.id} · {pact.status} · {pact.audit_verdict ?? 'sin veredicto'}</Text>
+          <Text style={styles.value}>
+            {pact.id} · {pact.status} · {pact.audit_verdict ?? 'sin veredicto'}
+          </Text>
           <Text style={styles.hint}>PDA {pact.pda}</Text>
           <Text style={styles.hint}>Hash {pact.evidence_hash ?? '—'}</Text>
           <Text style={styles.hint}>Tx {pact.signature ?? '—'}</Text>
@@ -203,8 +247,19 @@ export function ChaskiFeature() {
       <ScrollView style={styles.log} nestedScrollEnabled>
         <Text style={styles.value}>{message}</Text>
       </ScrollView>
+
+      <SolanaPayQrScanner
+        onClose={() => setScannerVisible(false)}
+        onScan={handleSolanaPayScan}
+        visible={scannerVisible}
+      />
     </ShellUiPage>
   )
+}
+
+function SeekerBadge({ address }: { address: Address }) {
+  const { data: isSeekerVerified } = useHasSeekerGenesisToken(address)
+  return isSeekerVerified ? <Text style={styles.badge}>{SEEKER_BADGE_LABEL}</Text> : null
 }
 
 function Field({
@@ -232,17 +287,13 @@ function Field({
   )
 }
 
-function Action({
-  label,
-  onPress,
-  disabled,
-}: {
-  label: string
-  onPress: () => void
-  disabled?: boolean
-}) {
+function Action({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <TouchableOpacity disabled={disabled} style={[styles.action, disabled ? styles.actionDisabled : null]} onPress={onPress}>
+    <TouchableOpacity
+      disabled={disabled}
+      style={[styles.action, disabled ? styles.actionDisabled : null]}
+      onPress={onPress}
+    >
       <Text style={styles.actionText}>{label}</Text>
     </TouchableOpacity>
   )
@@ -252,9 +303,11 @@ const styles = StyleSheet.create({
   action: { backgroundColor: '#143b2c', borderRadius: 10, marginTop: 8, paddingHorizontal: 12, paddingVertical: 11 },
   actionDisabled: { opacity: 0.45 },
   actionText: { color: '#e7f4ef', fontWeight: '600', textAlign: 'center' },
+  badge: { alignSelf: 'flex-start', color: '#4ade9b', fontSize: 12, fontWeight: '700', marginTop: 4 },
   card: { backgroundColor: 'rgba(20,59,44,0.08)', borderRadius: 14, gap: 6, padding: 14 },
   field: { gap: 4, marginTop: 6 },
   hint: { color: '#91aaa2', fontSize: 12 },
+  link: { color: '#4ade9b', fontSize: 13, marginTop: 8, textDecorationLine: 'underline' },
   input: {
     backgroundColor: 'rgba(127,127,127,0.12)',
     borderRadius: 8,
@@ -267,6 +320,14 @@ const styles = StyleSheet.create({
   log: { maxHeight: 90 },
   qr: { alignItems: 'center', paddingVertical: 12 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  scanned: {
+    borderColor: 'rgba(74,222,155,0.4)',
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 4,
+    marginTop: 10,
+    padding: 10,
+  },
   section: { color: '#4ade9b', fontSize: 16, fontWeight: '700' },
   value: { color: '#d8ede4', fontSize: 13 },
 })

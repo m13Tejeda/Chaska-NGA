@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
 
 import { chaskiConfig } from './config'
-import type { Evidence, Pact } from './api'
+import type { Evidence, Pact, PactDetail } from './api'
 
 const enabled = Boolean(chaskiConfig.supabaseUrl && chaskiConfig.supabaseAnonKey)
 const supabase = enabled
@@ -12,33 +12,50 @@ const supabase = enabled
   : null
 
 /** Suscripción Realtime: el pacto y su evidencia se refrescan sin polling. */
-export function usePactRealtime(id: string, initial: { pact: Pact; evidence: Evidence[] } | null) {
-  const [pact, setPact] = useState<Pact | null>(initial?.pact ?? null)
-  const [evidence, setEvidence] = useState<Evidence[]>(initial?.evidence ?? [])
+type InitialPact = Pick<PactDetail, 'pact' | 'evidence' | 'snapshotUrl'> | null
+
+export function usePactRealtime(id: string, initial: InitialPact) {
+  // Derivar del prop durante el render evita llamar a setState dentro del efecto.
+  const [state, setState] = useState(() => ({
+    id,
+    initial,
+    pact: initial?.pact ?? null,
+    evidence: initial?.evidence ?? [],
+    snapshotUrl: initial?.snapshotUrl ?? null,
+  }))
+  if (state.id !== id || state.initial !== initial) {
+    setState({
+      id,
+      initial,
+      pact: initial?.pact ?? null,
+      evidence: initial?.evidence ?? [],
+      snapshotUrl: initial?.snapshotUrl ?? null,
+    })
+  }
 
   useEffect(() => {
-    setPact(initial?.pact ?? null)
-    setEvidence(initial?.evidence ?? [])
     if (!supabase) return
 
     const channel = supabase
       .channel(`pact:${id}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'pacts', filter: `id=eq.${id}` },
-        (payload) => setPact(payload.new as Pact),
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pacts', filter: `id=eq.${id}` }, (payload) =>
+        setState((current) => ({ ...current, pact: payload.new as Pact })),
       )
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'evidence', filter: `pact_id=eq.${id}` },
-        (payload) => setEvidence((current) => [payload.new as Evidence, ...current]),
+        (payload) =>
+          setState((current) => ({
+            ...current,
+            evidence: [payload.new as Evidence, ...current.evidence],
+          })),
       )
       .subscribe()
 
     return () => {
       void supabase.removeChannel(channel)
     }
-  }, [id, initial])
+  }, [id])
 
-  return { pact, evidence, realtimeEnabled: enabled }
+  return { pact: state.pact, evidence: state.evidence, snapshotUrl: state.snapshotUrl, realtimeEnabled: enabled }
 }

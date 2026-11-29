@@ -22,11 +22,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-toolchain.ps
 npm install
 ```
 
-## Program ID (Devnet)
+## Program ID
 
 ```text
-6HpwuKiNVbDhnJEZt1qmrF2ZUw7qjP1FqyiAwhrKmLuE
+Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a
 ```
+
+> Lo generó `anchor build` a partir de `target/deploy/chaski_escrow-keypair.json`. Si regeneras las claves con `npm run keys:new`, ejecuta `npm run keys:sync` y actualiza `PROGRAM_ID` / `EXPO_PUBLIC_PROGRAM_ID` en `.env`.
 
 Antes del primer deploy:
 
@@ -57,36 +59,68 @@ En Windows, `npm test` usa `scripts/test-localnet.ps1`: arranca `solana-test-val
 
 ## Configuración
 
-Copiar `.env.example` a `.env` y completar. Las claves ya entregadas para el hackathon se guardan **solo** en `.env` local (ignorado por git): Firecrawl (v2 con fallback v1), ElevenLabs (STT/TTS) y Pollar testnet. **Rotarlas al terminar el evento.**
+Copiar `.env.example` a `.env` y completar. Las keys se guardan **solo** en `.env` local (ignorado por git): Firecrawl, ElevenLabs, Gemini, Supabase y Pollar testnet. **Rotarlas al terminar el evento.**
 
-### Fase 2: API y Supabase
+La llave del agente verificador se genera y fondea aparte (nunca va al repo):
+
+```powershell
+$env:PATH = "$env:LOCALAPPDATA\chaski-tools\bin;$env:PATH"
+New-Item -ItemType Directory -Force -Path keypairs | Out-Null
+solana-keygen new --no-bip39-passphrase --force -o keypairs/verifier.json
+solana airdrop 2 (solana-keygen pubkey keypairs/verifier.json) --url https://api.devnet.solana.com
+```
+
+### Deploy en Devnet
+
+El RPC público ya no sirve `requestAirdrop` (HTTP 410): usa el faucet web o el script, que calcula el saldo necesario a partir del tamaño del `.so`, intenta los faucets PoW y valida antes de desplegar.
+
+```powershell
+# Si la authority no tiene ~1.5 SOL, solicítalos en:
+# https://faucet.solana.com/?walletAddress=<AUTHORITY>&amount=1&cluster=devnet
+powershell -ExecutionPolicy Bypass -File scripts\deploy-devnet.ps1
+```
+
+El deploy queda registrado en `https://explorer.solana.com/address/Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a?cluster=devnet` (firma `4PML7sxynULyoU5z9bqzV28h4pihjB5uks15pvD1yrn6c2TYu82T1uJK8qAiro36QvvgzZbpYMwGc5Sc8KxPiVc6`). Usa el mint real de USDC Devnet en `USDC_DEVNET_MINT` / `EXPO_PUBLIC_USDC_DEVNET_MINT`.
+
+### API y Supabase
 
 ```powershell
 supabase db push                 # aplica supabase/migrations/001_initial_schema.sql
 npm run build --prefix apps/api  # tsc, sin salida
-npm test --prefix apps/api       # 6 tests locales, sin keys ni red
+npm test --prefix apps/api       # tests locales, sin keys ni red
 npm run dev --prefix apps/api    # http://localhost:3001
 ```
 
-Endpoints principales:
+Endpoints principales (spec):
 
 | Método | Ruta | Función |
 |---|---|---|
 | `GET` | `/health` | Estado del servicio; nunca devuelve secretos. |
-| `POST` | `/voice/transcribe` | STT real con ElevenLabs `scribe_v2`. |
-| `POST` | `/voice/speak` | TTS en español; devuelve MP3. |
-| `GET` | `/voice/agent-url` | Signed URL efímera de ElevenAgents. |
-| `POST` | `/pacts/prepare` | Calcula `criteria_hash`, deriva PDA/vault y guarda el pacto. |
-| `POST` | `/pacts/submit` | Envía la tx ya firmada por MWA. |
-| `GET` | `/pacts/:id` | Pacto, evidencia y URL firmada del snapshot. |
-| `POST` | `/pacts/:id/audit` | Firecrawl → Gemini → Storage → firma Anchor → TTS opcional. |
-| `POST` | `/pacts/:id/refund/prepare` | Prepara el refund para que lo firme el creador. |
+| `POST` | `/api/voice/parse-pact` | ElevenLabs STT + Gemini → `{title, amount_usdc, target_url, deadline_hours, checklist}`. |
+| `POST` | `/api/pacts/verify` | Firecrawl → Gemini → SHA-256(markdown+veredicto) → Storage → `audit_logs` → firma Anchor → TTS. Devuelve `{approved, reasoning, missing_items, evidenceHash, solanaTx, audioBase64}`. |
+| `GET` | `/api/pacts/:id/onchain` | Estado real de la PDA, hashes y validación del SHA-256 del snapshot. |
 
-El contenido scrapeado se trata como **datos hostiles** dentro de `<untrusted_evidence>`; nunca se concatena al system prompt. Firecrawl v2 usa `checkPromptInjection`, `storeInCache:false` y `zeroDataRetention` configurable; la heurística local y el esquema estricto de Gemini son defensas adicionales.
+Alias retrocompatibles: `/voice/transcribe`, `/voice/speak`, `/voice/agent-url`, `/pacts/prepare`, `/pacts/submit`, `/pacts/:id`, `/pacts/:id/audit` y `/pacts/:id/refund/prepare`.
 
-Roadmap:
+El contenido scrapeado se trata como **datos hostiles** dentro de `<untrusted_web_content>`; nunca se concatena al system prompt. Firecrawl usa `checkPromptInjection`, `storeInCache:false` y `zeroDataRetention` configurable; la heurística local y el esquema estricto de Gemini son defensas adicionales.
 
-1. **Fase 1** — monorepo + contrato + tests (esta fase).
-2. **Fase 2** — `supabase/migrations/001_initial_schema.sql` + `apps/api` (STT → Gemini Structured Outputs → Firecrawl con aislamiento anti-injection → SHA-256 → Storage → firma Anchor → TTS).
-3. **Fase 3** — `apps/mobile` desde `npx solana-mobile@latest create` (nativo Expo, MWA real, Pollar con fallback MWA, foto+GPS, Solana Pay, Realtime) + APK EAS.
-4. **Fase 4** — `apps/web` (`/pact/[id]`, `/demo-target`) y video final de **1:50**.
+### Sponsors y tracks
+
+| Sponsor / track | Integración |
+|---|---|
+| **Solana / DeFi / Agentic** | Programa Anchor en Rust con PDA `["pact", creator, pact_id]`, vault ATA SPL Token y firma `verifier_agent`. Devnet. |
+| **Solana Mobile / Seeker** | App Expo nativa de la plantilla `solana-mobile`, MWA real, insignia *Seeker Verified — 0% Fee*, Solana Pay y APK EAS. |
+| **Pollar** | Login con Google, wallet embebida con fees patrocinados y rampa local, junto al flujo MWA. |
+| **Firecrawl** | `/v1/scrape` en Markdown con extracción JSON y aislamiento anti-prompt-injection. |
+| **ElevenLabs** | STT `scribe_v2`, TTS en español y Signed URL de ElevenAgents; sin `speechSynthesis`. |
+| **Supabase** | Postgres + Storage `pact-evidences` + Realtime para pactos y auditorías. |
+
+### Móvil y entrega final
+
+```powershell
+npm run doctor --prefix apps/mobile
+npm run android --prefix apps/mobile      # con emulador/SDK Android
+npm run apk --prefix apps/mobile          # EAS build --platform android --profile apk
+```
+
+La web pública sirve `/pact/[id]` (recibo auditable) y `/demo-target` (panel editable en vivo para demostrar rechazo hablado y liberación). El video final dura **1:50** (cumple ≤ 2 min de Pollar y < 3 min de Solana).

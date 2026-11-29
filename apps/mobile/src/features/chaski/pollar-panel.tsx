@@ -6,6 +6,9 @@ import { chaskiConfig } from './config'
 const button = { backgroundColor: '#143b2c', borderRadius: 10, padding: 12, marginVertical: 6 }
 const label = { color: '#e7f4ef', fontWeight: '600' as const }
 
+/** Pollar solo se muestra si hay API key pública configurada. */
+export const hasPollar = Boolean(chaskiConfig.pollarApiKey)
+
 export function PollarPanel({ amount = '10000' }: { amount?: string }) {
   const { login, logout, isAuthenticated, walletAddress, createWallet, openRampModal, sendPayment } =
     usePollar()

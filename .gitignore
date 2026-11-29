@@ -6,6 +6,7 @@ build/
 .env.*
 !.env.example
 *.log
+*.tsbuildinfo
 .DS_Store
 coverage/
 .anchor/

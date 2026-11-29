@@ -2,7 +2,7 @@ import { config, log } from "../config";
 import { canonicalJson, sha256Hex } from "./hash";
 
 export class PromptInjectionError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly injected = true) {
     super(message);
     this.name = "PromptInjectionError";
   }
@@ -13,6 +13,9 @@ export interface Snapshot {
   markdown: string;
   source: "v2" | "v1";
   sha256: string;
+  /** true cuando la página intenta manipular al verificador; no descarta el snapshot. */
+  injected: boolean;
+  injectionMatches: string[];
   /** Bytes exactos que se suben a Storage y cuyo hash se ancla en la PDA. */
   bytes: Buffer;
 }
@@ -114,7 +117,7 @@ async function postJson(url: string, body: unknown, signal: AbortSignal): Promis
   });
 }
 
-/** Snapshot real de Firecrawl (v2 por defecto, fallback v1 configurable). */
+/** Snapshot real de Firecrawl (v2 por defecto, fallback a v1). */
 export async function scrapeSnapshot(rawUrl: string): Promise<Snapshot> {
   if (!config.firecrawlApiKey) throw new Error("Falta FIRECRAWL_API_KEY");
   const url = assertEvidenceUrl(rawUrl);
@@ -164,7 +167,7 @@ export async function scrapeSnapshot(rawUrl: string): Promise<Snapshot> {
     }
 
     if (source === "v1") {
-      const response = await postJson("https://api.firecrawl.dev/v0/scrape", {
+      const response = await postJson("https://api.firecrawl.dev/v1/scrape", {
         url,
         pageOptions: { onlyMainContent: true },
       }, controller.signal);
@@ -178,14 +181,24 @@ export async function scrapeSnapshot(rawUrl: string): Promise<Snapshot> {
     }
 
     if (!markdown.trim()) throw new Error("El snapshot de Firecrawl está vacío");
+    // La injection se reporta, no descarta la evidencia: el pipeline la hashéa,
+    // la sube a Storage y fuerza approved=false.
     const localCheck = detectPromptInjection(markdown);
     if (localCheck.injected) {
-      throw new PromptInjectionError(`Prompt injection local: ${localCheck.matches.join(", ")}`);
+      log("warn", "Prompt injection detectado en el snapshot; se marcará el veredicto como rechazado");
     }
 
     // Hash exacto del contenido que se guarda: el mismo bytes se sube a Storage.
     const bytes = Buffer.from(canonicalJson({ url, markdown, source }), "utf8");
-    return { url, markdown, source, sha256: sha256Hex(bytes), bytes };
+    return {
+      url,
+      markdown,
+      source,
+      sha256: sha256Hex(bytes),
+      injected: localCheck.injected,
+      injectionMatches: localCheck.matches,
+      bytes,
+    };
   } catch (error) {
     if (error instanceof PromptInjectionError) throw error;
     if (error instanceof Error && error.name === "AbortError") throw new Error("Firecrawl timeout");

@@ -1,11 +1,6 @@
-import {
-  AudioModule,
-  RecordingPresets,
-  createAudioPlayer,
-  setAudioModeAsync,
-  useAudioRecorder,
-} from 'expo-audio'
-import * as FileSystem from 'expo-file-system'
+// Expo SDK 58: `expo-audio` sustituye a `expo-av` (no instalar expo-av).
+import { AudioModule, RecordingPresets, createAudioPlayer, setAudioModeAsync, useAudioRecorder } from 'expo-audio'
+import * as FileSystem from 'expo-file-system/legacy'
 import { useCallback, useState } from 'react'
 
 import { api } from './api'

@@ -7,7 +7,7 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-chaski_escrow = "6HpwuKiNVbDhnJEZt1qmrF2ZUw7qjP1FqyiAwhrKmLuE"
+chaski_escrow = "Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a"
 
 [registry]
 url = "https://api.apr.dev"

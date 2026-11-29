@@ -3,111 +3,87 @@
 
 create extension if not exists pgcrypto;
 
-do $$ begin
-  create type pact_status as enum ('pending', 'released', 'refunded', 'rejected');
-exception when duplicate_object then null; end $$;
-
+-- Los pactos se identifican públicamente por pact_code; id es interno (uuid).
 create table if not exists public.pacts (
-  id text primary key,
-  pda text not null unique,
-  creator text not null,
-  worker text not null,
-  verifier_agent text not null,
-  mint text not null,
-  amount bigint not null check (amount > 0),
-  deadline bigint not null,
-  criteria text not null,
-  criteria_hash text not null check (length(criteria_hash) = 64),
-  evidence_hash text check (evidence_hash is null or length(evidence_hash) = 64),
-  -- El contrato solo tiene pending/released/refunded; el veredicto es off-chain.
-  status pact_status not null default 'pending',
-  audit_verdict text check (audit_verdict is null or audit_verdict in ('approved', 'rejected')),
-  transcript text,
-  source_url text,
-  signature text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.evidence (
   id uuid primary key default gen_random_uuid(),
-  pact_id text not null references public.pacts(id) on delete cascade,
-  source_url text not null,
-  snapshot_path text not null,
-  snapshot_sha256 text not null check (length(snapshot_sha256) = 64),
-  verdict text not null check (verdict in ('approved', 'rejected')),
-  confidence numeric(5,4),
-  rationale text,
-  photo_path text,
-  lat double precision,
-  lng double precision,
-  injected boolean not null default false,
+  pact_code text not null unique,
+  pda_address text not null,
+  tx_signature text,
+  creator_wallet text not null,
+  worker_wallet text not null,
+  auth_provider text not null check (auth_provider in ('mwa', 'pollar')),
+  title text not null,
+  target_url text not null,
+  verification_type text not null check (verification_type in ('web_url', 'pdf_doc', 'mobile_photo_gps')),
+  criteria_json jsonb not null default '{}'::jsonb,
+  criteria_hash text not null,
+  amount_usdc numeric not null,
+  deadline timestamptz not null,
+  status text not null default 'funded',
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.audit_events (
-  id bigint generated always as identity primary key,
-  pact_id text not null,
-  event_type text not null,
-  payload jsonb not null default '{}'::jsonb,
-  signature text,
+-- Cada auditoría (aprobada o rechazada) queda anclada a un pacto y a su snapshot.
+create table if not exists public.audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  pact_id uuid references public.pacts(id) on delete cascade,
+  evidence_hash text not null,
+  snapshot_storage_path text,
+  approved boolean not null,
+  reasoning text,
+  missing_items jsonb not null default '[]'::jsonb,
+  prompt_injection_detected boolean not null default false,
+  solana_tx_signature text,
+  audio_url text,
   created_at timestamptz not null default now()
 );
 
-create index if not exists evidence_pact_id_idx on public.evidence(pact_id, created_at desc);
-create index if not exists audit_events_pact_id_idx on public.audit_events(pact_id, id desc);
-create index if not exists pacts_status_idx on public.pacts(status, created_at desc);
-
-create or replace function public.touch_updated_at() returns trigger
-language plpgsql as $$
-begin
-  new.updated_at = now();
-  return new;
-end $$;
-
-drop trigger if exists pacts_touch_updated_at on public.pacts;
-create trigger pacts_touch_updated_at before update on public.pacts
-for each row execute function public.touch_updated_at();
+-- Índices para las consultas por código público, por pacto y por fecha.
+create index if not exists pacts_pact_code_idx on public.pacts(pact_code);
+create index if not exists pacts_created_at_idx on public.pacts(created_at desc);
+create index if not exists audit_logs_pact_id_idx on public.audit_logs(pact_id, created_at desc);
+create index if not exists audit_logs_created_at_idx on public.audit_logs(created_at desc);
 
 -- Realtime para la app móvil y la web pública.
 do $$ begin
   alter publication supabase_realtime add table public.pacts;
 exception when duplicate_object then null; end $$;
 do $$ begin
-  alter publication supabase_realtime add table public.evidence;
-exception when duplicate_object then null; end $$;
-do $$ begin
-  alter publication supabase_realtime add table public.audit_events;
+  alter publication supabase_realtime add table public.audit_logs;
 exception when duplicate_object then null; end $$;
 
 -- RLS: lectura pública para /pact/[id]; escritura solo con service_role.
 alter table public.pacts enable row level security;
-alter table public.evidence enable row level security;
-alter table public.audit_events enable row level security;
+alter table public.audit_logs enable row level security;
 
 drop policy if exists "pacts_public_read" on public.pacts;
 drop policy if exists "pacts_service_write" on public.pacts;
-drop policy if exists "evidence_public_read" on public.evidence;
-drop policy if exists "evidence_service_write" on public.evidence;
-drop policy if exists "audit_events_public_read" on public.audit_events;
-drop policy if exists "audit_events_service_write" on public.audit_events;
+drop policy if exists "audit_logs_public_read" on public.audit_logs;
+drop policy if exists "audit_logs_service_write" on public.audit_logs;
 
 create policy "pacts_public_read" on public.pacts
   for select to anon, authenticated using (true);
 create policy "pacts_service_write" on public.pacts
   for all to service_role using (true) with check (true);
 
-create policy "evidence_public_read" on public.evidence
+create policy "audit_logs_public_read" on public.audit_logs
   for select to anon, authenticated using (true);
-create policy "evidence_service_write" on public.evidence
-  for all to service_role using (true) with check (true);
-
-create policy "audit_events_public_read" on public.audit_events
-  for select to anon, authenticated using (true);
-create policy "audit_events_service_write" on public.audit_events
+create policy "audit_logs_service_write" on public.audit_logs
   for all to service_role using (true) with check (true);
 
 -- Storage privado; el API entrega URLs firmadas.
 insert into storage.buckets (id, name, public)
 values ('pact-evidences', 'pact-evidences', false)
 on conflict (id) do nothing;
+
+drop policy if exists "pact_evidences_public_read" on storage.objects;
+drop policy if exists "pact_evidences_service_all" on storage.objects;
+
+create policy "pact_evidences_public_read" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id = 'pact-evidences');
+
+create policy "pact_evidences_service_all" on storage.objects
+  for all to service_role
+  using (bucket_id = 'pact-evidences')
+  with check (bucket_id = 'pact-evidences');

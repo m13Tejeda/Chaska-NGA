@@ -109,17 +109,10 @@ describe("chaski_escrow", () => {
     await program.methods
       .createPact(pactId, new BN(AMOUNT), deadline, criteriaHash)
       .accounts({
-        pact: pda,
         creator: payer.publicKey,
         worker: worker.publicKey,
         verifierAgent: verifierKey,
         mint,
-        creatorAta,
-        vault,
-        rent: anchor.web3.SYSVAR_RENT_PUBKEY,
-        systemProgram: anchor.web3.SystemProgram.programId,
-        tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID,
-        associatedTokenProgram: anchor.utils.token.ASSOCIATED_PROGRAM_ID,
       })
       .rpc();
 
@@ -148,7 +141,7 @@ describe("chaski_escrow", () => {
     assert.equal(account.amount.toNumber(), AMOUNT);
     assert.deepEqual(Array.from(account.criteriaHash as any), criteriaHash);
     assert.deepEqual(Array.from(account.evidenceHash as any), Array(32).fill(0));
-    assert.ok("pending" in (account.status as any));
+    assert.ok("funded" in (account.status as any));
     assert.equal(await balance(vault), AMOUNT);
   });
 
@@ -163,7 +156,6 @@ describe("chaski_escrow", () => {
         worker: worker.publicKey,
         workerAta,
         signer: verifier.publicKey,
-        tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID,
       })
       .signers([verifier])
       .rpc();
@@ -191,7 +183,6 @@ describe("chaski_escrow", () => {
           worker: worker.publicKey,
           workerAta,
           signer: stranger.publicKey,
-          tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID,
         })
         .signers([stranger])
         .rpc(),
@@ -213,7 +204,6 @@ describe("chaski_escrow", () => {
         worker: worker.publicKey,
         workerAta,
         signer: payer.publicKey,
-        tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID,
       })
       .rpc();
 
@@ -223,7 +213,7 @@ describe("chaski_escrow", () => {
     assert.equal(await balance(workerAta), workerBefore);
 
     const account = await program.account.pactAccount.fetch(pda);
-    assert.ok("pending" in (account.status as any));
+    assert.ok("rejectedAudit" in (account.status as any));
     assert.deepEqual(Array.from(account.evidenceHash as any), rejectHash);
   });
 
@@ -240,7 +230,6 @@ describe("chaski_escrow", () => {
         vault,
         creatorAta,
         creator: payer.publicKey,
-        tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID,
       })
       .rpc();
 
@@ -260,7 +249,6 @@ describe("chaski_escrow", () => {
           vault,
           creatorAta,
           creator: payer.publicKey,
-          tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID,
         })
         .rpc(),
       /6005/,
@@ -276,17 +264,10 @@ describe("chaski_escrow", () => {
     const vault = await getAssociatedTokenAddress(mint, pda, true);
     const now = Math.floor(Date.now() / 1000);
     const accounts = {
-      pact: pda,
       creator: payer.publicKey,
       worker: worker.publicKey,
       verifierAgent: verifier.publicKey,
       mint,
-      creatorAta,
-      vault,
-      rent: anchor.web3.SYSVAR_RENT_PUBKEY,
-      systemProgram: anchor.web3.SystemProgram.programId,
-      tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID,
-      associatedTokenProgram: anchor.utils.token.ASSOCIATED_PROGRAM_ID,
     };
 
     await assert.rejects(

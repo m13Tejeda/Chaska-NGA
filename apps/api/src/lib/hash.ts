@@ -39,3 +39,11 @@ export function bytesToHex(bytes: number[] | Uint8Array): string {
 export function hashCriteria(criteria: unknown): string {
   return sha256Hex(canonicalJson(criteria));
 }
+
+/**
+ * Hash de la evidencia: el veredicto entra en el canonical JSON, de modo que
+ * el resultado de la auditoría no puede cambiar sin alterar el anclaje on-chain.
+ */
+export function evidenceDigest(markdown: string, verdict: unknown): string {
+  return sha256Hex(canonicalJson({ markdown, verdict }));
+}
