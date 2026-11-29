@@ -21,3 +21,4 @@ keypairs/
 !app.json
 !eas.json
 !.gitignore
+!apps/api/src/idl/chaski_escrow.json

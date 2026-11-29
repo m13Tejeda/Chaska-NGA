@@ -1,2 +1,2 @@
-/** Texto exacto de la insignia de verificación Seeker (0% fee). */
-export const SEEKER_BADGE_LABEL = 'Seeker Verified — 0% Fee'
+/** Compatibilidad: la implementación canónica vive en `features/chaski/services/seeker.tsx`. */
+export { SEEKER_BADGE_LABEL } from '@/features/chaski/services/seeker'

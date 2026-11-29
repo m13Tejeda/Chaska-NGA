@@ -1,0 +1,813 @@
+{
+  "address": "Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a",
+  "metadata": {
+    "name": "chaski_escrow",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Chaski programmable escrow (PactoVoice)"
+  },
+  "instructions": [
+    {
+      "name": "create_pact",
+      "docs": [
+        "Creates a pact PDA and funds its vault from the creator's token account.",
+        "`verifier_agent` is taken from the accounts list; pass the backend signer",
+        "pubkey, or the creator itself for manual-release mode."
+      ],
+      "discriminator": [
+        59,
+        173,
+        189,
+        6,
+        111,
+        116,
+        205,
+        217
+      ],
+      "accounts": [
+        {
+          "name": "pact",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  99,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "creator"
+              },
+              {
+                "kind": "arg",
+                "path": "pact_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "worker"
+        },
+        {
+          "name": "verifier_agent"
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "creator_ata",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "creator"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "pact"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        }
+      ],
+      "args": [
+        {
+          "name": "pact_id",
+          "type": "string"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "deadline",
+          "type": "i64"
+        },
+        {
+          "name": "criteria_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_audit_and_release",
+      "docs": [
+        "Records an audit result. Approved audits release the full vault to the",
+        "worker; rejected audits keep the funds escrowed and emit `AuditRejected`."
+      ],
+      "discriminator": [
+        6,
+        216,
+        137,
+        13,
+        199,
+        178,
+        94,
+        213
+      ],
+      "accounts": [
+        {
+          "name": "pact",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "worker"
+        },
+        {
+          "name": "worker_ata",
+          "writable": true
+        },
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "evidence_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "approved",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "refund_expired",
+      "docs": [
+        "Returns all funds to the creator after the deadline. Only the creator",
+        "may call it, and only while the pact is still pending."
+      ],
+      "discriminator": [
+        118,
+        153,
+        164,
+        244,
+        40,
+        128,
+        242,
+        250
+      ],
+      "accounts": [
+        {
+          "name": "pact",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "creator_ata",
+          "writable": true
+        },
+        {
+          "name": "creator",
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "mark_disputed",
+      "docs": [
+        "Marks an active pact as disputed before the deadline, freezing unilateral",
+        "`refund_expired` calls until resolved via `record_audit_and_release`."
+      ],
+      "discriminator": [
+        136,
+        86,
+        152,
+        120,
+        3,
+        21,
+        223,
+        251
+      ],
+      "accounts": [
+        {
+          "name": "pact",
+          "writable": true
+        },
+        {
+          "name": "caller",
+          "signer": true
+        }
+      ],
+      "args": []
+    }
+  ],
+  "accounts": [
+    {
+      "name": "PactAccount",
+      "discriminator": [
+        170,
+        9,
+        98,
+        207,
+        6,
+        49,
+        239,
+        187
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "AuditRejected",
+      "discriminator": [
+        224,
+        140,
+        96,
+        199,
+        139,
+        146,
+        210,
+        98
+      ]
+    },
+    {
+      "name": "PactCreated",
+      "discriminator": [
+        239,
+        176,
+        11,
+        217,
+        89,
+        215,
+        179,
+        255
+      ]
+    },
+    {
+      "name": "PactRefunded",
+      "discriminator": [
+        201,
+        215,
+        80,
+        3,
+        136,
+        182,
+        25,
+        219
+      ]
+    },
+    {
+      "name": "PactReleased",
+      "discriminator": [
+        156,
+        34,
+        111,
+        252,
+        252,
+        43,
+        69,
+        12
+      ]
+    },
+    {
+      "name": "PactDisputed",
+      "discriminator": [
+        49,
+        222,
+        225,
+        133,
+        101,
+        3,
+        77,
+        32
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "InvalidPactId",
+      "msg": "Pact id must be 1..=32 bytes"
+    },
+    {
+      "code": 6001,
+      "name": "InvalidAmount",
+      "msg": "Amount must be greater than zero"
+    },
+    {
+      "code": 6002,
+      "name": "InvalidDeadline",
+      "msg": "Deadline must be in the future"
+    },
+    {
+      "code": 6003,
+      "name": "UnauthorizedSigner",
+      "msg": "Signer is not the verifier agent or the creator"
+    },
+    {
+      "code": 6004,
+      "name": "NotExpired",
+      "msg": "Pact has not expired yet"
+    },
+    {
+      "code": 6005,
+      "name": "InvalidStatus",
+      "msg": "Pact status does not allow this operation"
+    },
+    {
+      "code": 6006,
+      "name": "InvalidWorker",
+      "msg": "Worker must be different from creator and match the pact"
+    },
+    {
+      "code": 6007,
+      "name": "InvalidCriteriaHash",
+      "msg": "Criteria hash cannot be all zeros"
+    },
+    {
+      "code": 6008,
+      "name": "InvalidMint",
+      "msg": "Token mint does not match the pact"
+    },
+    {
+      "code": 6009,
+      "name": "InvalidVault",
+      "msg": "Vault does not belong to this pact"
+    },
+    {
+      "code": 6010,
+      "name": "InvalidWorkerAta",
+      "msg": "Worker token account does not match the pact worker"
+    },
+    {
+      "code": 6011,
+      "name": "InvalidCreatorAta",
+      "msg": "Creator token account does not match the pact creator"
+    },
+    {
+      "code": 6012,
+      "name": "InvalidEvidenceHash",
+      "msg": "Evidence hash cannot be all zeros"
+    },
+    {
+      "code": 6013,
+      "name": "AlreadyExpired",
+      "msg": "Pact has already expired"
+    }
+  ],
+  "types": [
+    {
+      "name": "AuditRejected",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pact_id",
+            "type": "string"
+          },
+          {
+            "name": "pact",
+            "type": "pubkey"
+          },
+          {
+            "name": "verifier",
+            "type": "pubkey"
+          },
+          {
+            "name": "evidence_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PactAccount",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pact_id",
+            "type": "string"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "worker",
+            "type": "pubkey"
+          },
+          {
+            "name": "verifier_agent",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "deadline",
+            "type": "i64"
+          },
+          {
+            "name": "criteria_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "evidence_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "PactStatus"
+              }
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PactCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pact_id",
+            "type": "string"
+          },
+          {
+            "name": "pact",
+            "type": "pubkey"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "worker",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "deadline",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PactRefunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pact_id",
+            "type": "string"
+          },
+          {
+            "name": "pact",
+            "type": "pubkey"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PactReleased",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pact_id",
+            "type": "string"
+          },
+          {
+            "name": "pact",
+            "type": "pubkey"
+          },
+          {
+            "name": "worker",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "evidence_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PactStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Funded"
+          },
+          {
+            "name": "RejectedAudit"
+          },
+          {
+            "name": "Released"
+          },
+          {
+            "name": "Refunded"
+          },
+          {
+            "name": "Disputed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PactDisputed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pact_id",
+            "type": "string"
+          },
+          {
+            "name": "pact",
+            "type": "pubkey"
+          },
+          {
+            "name": "caller",
+            "type": "pubkey"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    }
+  ]
+}

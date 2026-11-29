@@ -65,10 +65,28 @@ npm test
 | **Solana Overall / DeFi** | `programs/chaski_escrow/src/lib.rs`, `apps/api/src/lib/solana.ts` | Programa propio en Rust/Anchor `0.32.1` en Devnet, custodia no custodial SPL USDC en Vault ATA, creación idempotente de `worker_ata` y QR **Solana Pay**. |
 | **Agentic App (Verifiable AI)** | `apps/api/src/lib/ai.ts`, `apps/api/src/lib/hash.ts` | Gemini Structured Outputs (`temperature: 0.1`), huella canónica `SHA-256(markdown + verdict)` verificada bit a bit en `GET /api/pacts/:id/onchain`. |
 | **Firecrawl** | `apps/api/src/lib/firecrawl.ts`, `apps/web/app/demo-target/page.tsx` | `/v2/scrape` (con fallback a `/v1/scrape`), `checkPromptInjection`, bloqueo anti-SSRF y aislamiento `<untrusted_web_content>`. |
-| **ElevenLabs** | `apps/api/src/lib/elevenlabs.ts`, `apps/mobile/src/features/chaski/voice.ts` | STT real (`scribe_v2`), síntesis hablada de veredictos en español (`eleven_multilingual_v2`) y Signed URL de **ElevenAgents** (cero `speechSynthesis`). |
-| **Pollar** | `apps/mobile/src/features/chaski/pollar-panel.tsx` | `@pollar/react-native` con login social Google, wallet Solana embebida, fees patrocinados hacia la Vault ATA y rampa local QR/PIX/SPEI. |
-| **Solana Mobile / Seeker** | `apps/mobile/src/features/chaski/chaski-feature.tsx`, `mwa.ts` | APK nativo Expo / React Native (`solana-mobile`), firma real **MWA 3.0.2**, detección on-chain del **Seeker Genesis Token (SGT — 0% Fee)** y cámara + GPS nativos. |
-| **Supabase** | `supabase/migrations/001_initial_schema.sql`, `apps/api/src/lib/supabase.ts` | PostgreSQL con RLS, Storage privado `pact-evidences` con URLs firmadas y canales `supabase_realtime` en móvil y web. |
+| **ElevenLabs** | `apps/api/src/lib/elevenlabs.ts`, `apps/mobile/src/features/chaski/services/elevenlabs.ts` | STT real (`scribe_v2`), síntesis hablada de veredictos en español (`eleven_multilingual_v2`) y Signed URL de **ElevenAgents** (cero `speechSynthesis`). |
+| **Pollar** | `apps/mobile/src/features/chaski/services/pollar.tsx` | `@pollar/react-native` con login social Google, wallet Solana embebida, fees patrocinados hacia la Vault ATA y rampa local QR/PIX/SPEI. |
+| **Solana Mobile / Seeker** | `apps/mobile/src/features/chaski/chaski-feature.tsx`, `services/solana.ts`, `services/seeker.tsx` | APK nativo Expo / React Native (`solana-mobile`), firma real **MWA 3.0.2**, detección on-chain del **Seeker Genesis Token (SGT — 0% Fee)** y cámara + GPS nativos. |
+| **Supabase** | `supabase/migrations/001_initial_schema.sql`, `apps/api/src/lib/supabase.ts`, `apps/mobile/src/features/chaski/services/supabase.ts` | PostgreSQL con RLS, Storage privado `pact-evidences` con URLs firmadas y canales `supabase_realtime` en móvil y web. |
+
+---
+
+## 🧩 Mapa de Servicios (Un proveedor = un módulo)
+
+Todas las integraciones de terceros están detrás de una única fachada pública por proveedor. Ninguna pantalla importa el SDK del sponsor directamente; los archivos antiguos quedan como re-exports para no romper imports ni enlaces.
+
+| Proveedor | Backend (canónico) | Móvil (canónico) | Re-exports de compatibilidad |
+| :--- | :--- | :--- | :--- |
+| **Solana / Anchor / MWA / Solana Pay** | `apps/api/src/lib/solana.ts` | `apps/mobile/src/features/chaski/services/solana.ts` | `mwa.ts`, `solana-pay.ts` |
+| **Supabase (DB + Storage + Realtime)** | `apps/api/src/lib/supabase.ts` | `apps/mobile/src/features/chaski/services/supabase.ts` | `realtime.ts` |
+| **Firecrawl (anti prompt injection)** | `apps/api/src/lib/firecrawl.ts` | — (se consume vía `apps/api`) | — |
+| **ElevenLabs (STT/TTS/Agents)** | `apps/api/src/lib/elevenlabs.ts` | `apps/mobile/src/features/chaski/services/elevenlabs.ts` | `voice.ts` |
+| **Gemini (Structured Outputs)** | `apps/api/src/lib/ai.ts` | — (se consume vía `apps/api`) | — |
+| **Pollar (Google + wallet + rampa)** | — (config vía `.env`) | `apps/mobile/src/features/chaski/services/pollar.tsx` | `chaski-provider.tsx`, `pollar-panel.tsx` |
+| **Solana Mobile / Seeker (SGT + .skr)** | — | `apps/mobile/src/features/chaski/services/seeker.tsx` | `use-has-seeker-genesis-token.ts`, `use-get-primary-skr-domain.ts`, `seeker-badge.ts`, `mainnet-rpc.ts` |
+
+La fachada agregada del backend está en `apps/api/src/lib/index.ts` (`solana`, `supabase`, `firecrawl`, `elevenlabs`, `ai`).
 
 ---
 

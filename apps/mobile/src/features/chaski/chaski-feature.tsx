@@ -1,24 +1,26 @@
-import type { Address } from '@solana/kit'
-import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useState } from 'react'
 import { Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 
+// Integraciones unificadas en `services/`: solana/MWA, pollar, elevenlabs, supabase y seeker.
+// Los módulos antiguos (mwa.ts, voice.ts, ...) quedan como re-exports de compatibilidad.
+// Un proveedor = un módulo: esta pantalla no importa SDKs de terceros directamente.
+// La lógica de cada sponsor se mantiene en un único archivo canónico.
+
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ShellUiPageHeader as PageHeader } from '@/features/shell/ui/shell-ui-page-header'
-import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
-import { SEEKER_BADGE_LABEL } from '@/features/wallet/util/seeker-badge'
 
 import { api, type PactDetail, type ParsedVoicePact } from './api'
 import { chaskiConfig } from './config'
 import { captureFieldEvidence } from './evidence'
-import { signWithMwa } from './mwa'
-import { hasPollar, PollarPanel } from './pollar-panel'
 import { SolanaPayQrScanner } from './qr-scanner'
-import { usePactRealtime } from './realtime'
-import { parseSolanaPayUri, solanaPayUrl, type ParsedSolanaPay } from './solana-pay'
-import { playBase64Mp3, useVoice } from './voice'
+import { useVoice, playBase64Mp3 } from './services/elevenlabs'
+import { hasPollar, PollarPanel } from './services/pollar'
+import { usePactRealtime } from './services/supabase'
+import { signWithMwa, solanaPayUrl, parseSolanaPayUri, type Address, type ParsedSolanaPay } from './services/solana'
+import { useHasSeekerGenesisToken, SEEKER_BADGE_LABEL } from './services/seeker'
+import { useMobileWallet } from './services/solana'
 
 type MobileRole = 'client' | 'freelancer' | 'receipt'
 
@@ -116,7 +118,9 @@ export function ChaskiFeature() {
       setPactId(id)
       setInitial(await api.getPact(id))
       setRole('freelancer')
-      setMessage(`🔒 ¡Acuerdo ${id} creado! Tus $${usdcAmount} USD están protegidos. Tx: ${result.signature.slice(0, 10)}…`)
+      setMessage(
+        `🔒 ¡Acuerdo ${id} creado! Tus $${usdcAmount} USD están protegidos. Tx: ${result.signature.slice(0, 10)}…`,
+      )
     })
 
   const loadPact = () =>
@@ -306,7 +310,11 @@ export function ChaskiFeature() {
           </Text>
           <Field label="Código del acuerdo" value={pactId} onChange={setPactId} />
           <Field label="Link de tu entrega terminada" value={sourceUrl} onChange={setSourceUrl} />
-          <Action disabled={busy || !pactId} label="🤖 Ya entregué mi web — Revisar y Cobrar ahora" onPress={auditPact} />
+          <Action
+            disabled={busy || !pactId}
+            label="🤖 Ya entregué mi web — Revisar y Cobrar ahora"
+            onPress={auditPact}
+          />
           <Action
             disabled={busy || !pactId}
             label="📷 Trabajo presencial — Tomar Foto + GPS y Cobrar"
