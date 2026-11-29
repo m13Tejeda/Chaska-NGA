@@ -1,126 +1,102 @@
-# Chaski-NGA / PactoVoice
+# Chaski (PactoVoice) — Escrow Agéntico Voice-First con Verifiable AI en Solana
 
-Plataforma móvil de **acuerdos financieros y custodia programable** ("Escrow Agéntico") sobre **Solana Devnet**. Un pacto se crea por voz o QR, se financia con SPL Tokens en una vault PDA, y solo se libera cuando un agente verificador publica evidencia auditada (Firecrawl + Gemini), con voz en español (ElevenLabs) y sincronización en Supabase.
+Plataforma móvil nativa de **acuerdos financieros protegidos y custodia programable** en dólares digitales (**SPL USDC** sobre **Solana Devnet**). Un acuerdo comercial se dicta por voz en español (**ElevenLabs STT + Gemini Structured Outputs**), bloquea los fondos en una bóveda PDA no custodial (**MWA / Solana Seeker SGT / Pollar Gasless**), audita evidencia real en vivo (**Firecrawl** en web/PDF o **Foto + GPS** en campo) con **escudo Anti-Prompt-Injection**, ancla la huella criptográfica `SHA-256` en cadena (**Verifiable AI**) y liquida el pago en **menos de 1 segundo** narrando el veredicto en español (**ElevenLabs TTS**).
 
-> **Estado:** Fase 1 (contrato Anchor + tests) en verificación final en Windows; Fase 2 (API + Supabase) implementada y con tests locales en verde. Las fases 3-4 se agregan con compuerta de verificación entre cada una.
+---
 
-## Versiones alineadas (compatibilidad verificada)
+## ⚡ Evaluación Rápida para Jurado y Pruebas Locales (Sin API Keys — 60 segundos)
 
-| Capa | Versión | Por qué |
-|---|---|---|
-| Anchor CLI / `anchor-lang` / `anchor-spl` | **0.32.1** | Línea oficial Coral; genera IDL que consume `@coral-xyz/anchor@0.32.1`. `anchor-cli 1.2.2` de crates.io pertenece al fork `otter-sec` (features `solana-v3/v4`) y no es compatible con el cliente TS 0.32.x, así que se descartó para "todo compatible". |
-| Cliente TS | `@coral-xyz/anchor@0.32.1` + `@solana/web3.js@1.99.0` | MWA 3.0.2 exige web3.js 1.x. |
-| Solana CLI (Agave) | **v2.2.14** | Última release con binario Windows; usa crates `solana-*` v2, igual que Anchor 0.32.1. |
-| Rust | **1.86.0** | Toolchain host estable para Solana 2.2.x. |
-| SPL Token TS | `@solana/spl-token@0.4.13` | Peer `@solana/web3.js ^1.95.5`. |
-| `Cargo.lock` | fijado | `anchor-lang/anchor-spl = 0.32.1` exactos y `blake3 = 1.5.5` para evitar `ctutils 0.4.8` (exige Rust 1.87). No actualizar el lock sin revisar. |
+Para facilitar la auditoría técnica inmediata sin exigir llaves de pago ni saldo en Devnet, incluimos una suite automatizada E2E y un entorno interactivo local:
 
-Instalación local (Windows, sin WSL):
+### 1. Instalar dependencias y correr verificación integral (13 tests + builds)
+```powershell
+npm ci --prefix apps/api
+npm ci --prefix apps/web
+npm ci
+npm run verify
+```
+`npm run verify` valida automáticamente:
+- Compilación estricta TypeScript de `apps/api` y carga real del IDL Anchor `0.32.1` (`createPact`, `recordAuditAndRelease`, `refundExpired`, `markDisputed`).
+- **13 tests automatizados** (`core.test.ts` + `e2e-demo.test.ts`): canonicalización `SHA-256`, bloqueo SSRF, aislamiento `<untrusted_web_content>`, **rechazo sin mover fondos → bloqueo de ataque Prompt Injection → re-auditoría exitosa tras corrección → verificación `SHA-256` on-chain**, geocerca GPS Haversine + detección anti-spoofing y congelamiento por disputa.
+- Build de producción de `apps/web` (Next.js 15 SSR).
 
+### 2. Levantar Demo Interactiva en Vivo en 1 comando (`npm run demo:local`)
+```powershell
+npm run demo:local
+```
+Si aún no has configurado `.env`, levanta automáticamente el sandbox local con un pacto semilla listo para probar:
+1. Abre **`http://localhost:3000/demo-target`** y desactiva el botón de WhatsApp o activa el payload de **Prompt Injection** (se guarda en el servidor con SSR real).
+2. Ejecuta una auditoría contra el pacto semilla:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:3001/api/pacts/verify" -Method Post -ContentType "application/json" -Body '{"pactId":"demo-pacto"}'
+   ```
+3. Abre el recibo público auditable en **`http://localhost:3000/pact/demo-pacto`** para ver el historial de corridas, los ítems faltantes, la alerta de inyección bloqueada, el `SHA-256` verificado y el estado liberado al reactivar los requisitos.
+
+---
+
+## 🔗 Despliegue Real en Solana Devnet
+
+- **Program ID (`chaski_escrow`):** `Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a`
+- **Solana Explorer (Devnet):** `https://explorer.solana.com/address/Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a?cluster=devnet`
+- **USDC Devnet Mint:** `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`
+
+### Arquitectura On-Chain (`programs/chaski_escrow/src/lib.rs`)
+- **Cuenta `PactAccount` (PDA `["pact", creator, pact_id]`):** Almacena `creator`, `worker` (inmutable), `verifier_agent`, `mint`, `amount`, `deadline`, `criteria_hash` (`[u8; 32]`), `evidence_hash` (`[u8; 32]`) y `status` (`Funded`, `RejectedAudit`, `Released`, `Refunded`, `Disputed`).
+- **Instrucciones:**
+  1. `create_pact(pact_id, amount, deadline, criteria_hash)`: Inicializa la PDA y transfiere SPL USDC del `creator` al `vault` ATA controlado por la PDA.
+  2. `record_audit_and_release(evidence_hash, approved)`: Firmable por `verifier_agent` o `creator` (nunca puede desviar fondos a otra wallet: `constraint = worker_ata.owner == worker.key()`). Soporta **re-auditorías** tras `RejectedAudit` y resolución de `Disputed`.
+  3. `refund_expired()`: Permite al `creator` recuperar el 100% de sus USDC tras `deadline` si el pacto sigue en `Funded` o `RejectedAudit`.
+  4. `mark_disputed()`: Firmable por `creator` o `worker` antes del `deadline` para congelar reembolsos unilaterales ante controversias.
+
+### Ejecutar Tests del Contrato Anchor en Localnet (Windows sin WSL)
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-toolchain.ps1
-npm install
-```
-
-## Program ID
-
-```text
-Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a
-```
-
-> Lo generó `anchor build` a partir de `target/deploy/chaski_escrow-keypair.json`. Si regeneras las claves con `npm run keys:new`, ejecuta `npm run keys:sync` y actualiza `PROGRAM_ID` / `EXPO_PUBLIC_PROGRAM_ID` en `.env`.
-
-Antes del primer deploy:
-
-```powershell
-npm run keys:new     # crea target/deploy/chaski_escrow-keypair.json
-npm run keys:sync    # reescribe declare_id! y Anchor.toml con el ID real
-```
-
-El ID resultante se documenta aquí de forma definitiva y se usa en `apps/mobile`, `apps/api` y `apps/web`.
-
-## Arquitectura del programa
-
-- `PactAccount` PDA: `["pact", creator, pact_id]` (`pact_id` ≤ 32 bytes).
-- `vault`: ATA del PDA para el mint acordado; el creador fondea con CPI.
-- `create_pact(pact_id, amount, deadline, criteria_hash)`: valida monto, fecha y hash; fija `worker` y `verifier_agent`.
-- `record_audit_and_release(evidence_hash, approved)`: firma el agente verificador **o** el creador (modo manual). Con `approved=true` transfiere el 100% al worker y emite `PactReleased`; con `false` conserva fondos y emite `AuditRejected`.
-- `refund_expired()`: el creador recupera fondos después del deadline; emite `PactRefunded`.
-- Errores tipados y eventos en `programs/chaski_escrow/src/lib.rs`.
-
-Tests: `tests/chaski_escrow.ts` cubren creación, liberación, rechazo sin movimiento de fondos, reembolso, doble reembolso, firma no autorizada y validaciones.
-
-```powershell
 npm run build
 npm test
 ```
+*(Usa `scripts/test-localnet.ps1` para arrancar `solana-test-validator` sin requerir permisos de administrador por symlinks en Windows).*
 
-En Windows, `npm test` usa `scripts/test-localnet.ps1`: arranca `solana-test-validator` con `--log` (evita el symlink que exige privilegios), precarga el `.so` con `--bpf-program` y ejecuta la suite con `anchor test --skip-local-validator --skip-deploy`. No depende del faucet: el wallet del provider ya nace fondeado y los firmantes secundarios se fondean por transferencia.
+---
 
-## Configuración
+## 🏆 Matriz de Cumplimiento por Track / Sponsor
 
-Copiar `.env.example` a `.env` y completar. Las keys se guardan **solo** en `.env` local (ignorado por git): Firecrawl, ElevenLabs, Gemini, Supabase y Pollar testnet. **Rotarlas al terminar el evento.**
+| Track / Sponsor | Archivos Clave de Implementación | Integración Técnica Verificable |
+| :--- | :--- | :--- |
+| **Solana Overall / DeFi** | `programs/chaski_escrow/src/lib.rs`, `apps/api/src/lib/solana.ts` | Programa propio en Rust/Anchor `0.32.1` en Devnet, custodia no custodial SPL USDC en Vault ATA, creación idempotente de `worker_ata` y QR **Solana Pay**. |
+| **Agentic App (Verifiable AI)** | `apps/api/src/lib/ai.ts`, `apps/api/src/lib/hash.ts` | Gemini Structured Outputs (`temperature: 0.1`), huella canónica `SHA-256(markdown + verdict)` verificada bit a bit en `GET /api/pacts/:id/onchain`. |
+| **Firecrawl** | `apps/api/src/lib/firecrawl.ts`, `apps/web/app/demo-target/page.tsx` | `/v2/scrape` (con fallback a `/v1/scrape`), `checkPromptInjection`, bloqueo anti-SSRF y aislamiento `<untrusted_web_content>`. |
+| **ElevenLabs** | `apps/api/src/lib/elevenlabs.ts`, `apps/mobile/src/features/chaski/voice.ts` | STT real (`scribe_v2`), síntesis hablada de veredictos en español (`eleven_multilingual_v2`) y Signed URL de **ElevenAgents** (cero `speechSynthesis`). |
+| **Pollar** | `apps/mobile/src/features/chaski/pollar-panel.tsx` | `@pollar/react-native` con login social Google, wallet Solana embebida, fees patrocinados hacia la Vault ATA y rampa local QR/PIX/SPEI. |
+| **Solana Mobile / Seeker** | `apps/mobile/src/features/chaski/chaski-feature.tsx`, `mwa.ts` | APK nativo Expo / React Native (`solana-mobile`), firma real **MWA 3.0.2**, detección on-chain del **Seeker Genesis Token (SGT — 0% Fee)** y cámara + GPS nativos. |
+| **Supabase** | `supabase/migrations/001_initial_schema.sql`, `apps/api/src/lib/supabase.ts` | PostgreSQL con RLS, Storage privado `pact-evidences` con URLs firmadas y canales `supabase_realtime` en móvil y web. |
 
-La llave del agente verificador se genera y fondea aparte (nunca va al repo):
+---
 
-```powershell
-$env:PATH = "$env:LOCALAPPDATA\chaski-tools\bin;$env:PATH"
-New-Item -ItemType Directory -Force -Path keypairs | Out-Null
-solana-keygen new --no-bip39-passphrase --force -o keypairs/verifier.json
-solana airdrop 2 (solana-keygen pubkey keypairs/verifier.json) --url https://api.devnet.solana.com
-```
+## 🚀 Modo Completo con Credenciales Reales y App Móvil Nativa
 
-### Deploy en Devnet
+1. Copia `.env.example` a `.env` y rellena tus credenciales de **Firecrawl**, **ElevenLabs**, **Gemini**, **Supabase** y **Pollar** (deja `CHASKI_DEMO_MODE=` vacío).
+2. Aplica el esquema SQL en Supabase (`supabase/migrations/001_initial_schema.sql`) y genera el keypair del agente verificador:
+   ```powershell
+   New-Item -ItemType Directory -Force -Path keypairs | Out-Null
+   solana-keygen new --no-bip39-passphrase --force -o keypairs/verifier.json
+   ```
+3. Levanta backend y web pública (usa un túnel HTTPS como Cloudflare Tunnel / ngrok o despliega `apps/web` en Vercel para que Firecrawl Cloud acceda a `/demo-target`):
+   ```powershell
+   npm run dev --prefix apps/api
+   npm run dev --prefix apps/web
+   ```
+4. Compila o ejecuta la aplicación móvil nativa (`apps/mobile`):
+   ```powershell
+   npm ci --prefix apps/mobile
+   npm run android --prefix apps/mobile   # Desarrollo en dispositivo/emulador Android o Seeker
+   npm run apk --prefix apps/mobile       # Build de APK instalable con EAS
+   ```
 
-El RPC público ya no sirve `requestAirdrop` (HTTP 410): usa el faucet web o el script, que calcula el saldo necesario a partir del tamaño del `.so`, intenta los faucets PoW y valida antes de desplegar.
+---
 
-```powershell
-# Si la authority no tiene ~1.5 SOL, solicítalos en:
-# https://faucet.solana.com/?walletAddress=<AUTHORITY>&amount=1&cluster=devnet
-powershell -ExecutionPolicy Bypass -File scripts\deploy-devnet.ps1
-```
+## 🎬 Guion Recomendado para Video Demo Ganador (1 min 50 s — Cumple ≤2 min Pollar y <3 min Solana)
 
-El deploy queda registrado en `https://explorer.solana.com/address/Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a?cluster=devnet` (firma `4PML7sxynULyoU5z9bqzV28h4pihjB5uks15pvD1yrn6c2TYu82T1uJK8qAiro36QvvgzZbpYMwGc5Sc8KxPiVc6`). Usa el mint real de USDC Devnet en `USDC_DEVNET_MINT` / `EXPO_PUBLIC_USDC_DEVNET_MINT`.
-
-### API y Supabase
-
-```powershell
-supabase db push                 # aplica supabase/migrations/001_initial_schema.sql
-npm run build --prefix apps/api  # tsc, sin salida
-npm test --prefix apps/api       # tests locales, sin keys ni red
-npm run dev --prefix apps/api    # http://localhost:3001
-```
-
-Endpoints principales (spec):
-
-| Método | Ruta | Función |
-|---|---|---|
-| `GET` | `/health` | Estado del servicio; nunca devuelve secretos. |
-| `POST` | `/api/voice/parse-pact` | ElevenLabs STT + Gemini → `{title, amount_usdc, target_url, deadline_hours, checklist}`. |
-| `POST` | `/api/pacts/verify` | Firecrawl → Gemini → SHA-256(markdown+veredicto) → Storage → `audit_logs` → firma Anchor → TTS. Devuelve `{approved, reasoning, missing_items, evidenceHash, solanaTx, audioBase64}`. |
-| `GET` | `/api/pacts/:id/onchain` | Estado real de la PDA, hashes y validación del SHA-256 del snapshot. |
-
-Alias retrocompatibles: `/voice/transcribe`, `/voice/speak`, `/voice/agent-url`, `/pacts/prepare`, `/pacts/submit`, `/pacts/:id`, `/pacts/:id/audit` y `/pacts/:id/refund/prepare`.
-
-El contenido scrapeado se trata como **datos hostiles** dentro de `<untrusted_web_content>`; nunca se concatena al system prompt. Firecrawl usa `checkPromptInjection`, `storeInCache:false` y `zeroDataRetention` configurable; la heurística local y el esquema estricto de Gemini son defensas adicionales.
-
-### Sponsors y tracks
-
-| Sponsor / track | Integración |
-|---|---|
-| **Solana / DeFi / Agentic** | Programa Anchor en Rust con PDA `["pact", creator, pact_id]`, vault ATA SPL Token y firma `verifier_agent`. Devnet. |
-| **Solana Mobile / Seeker** | App Expo nativa de la plantilla `solana-mobile`, MWA real, insignia *Seeker Verified — 0% Fee*, Solana Pay y APK EAS. |
-| **Pollar** | Login con Google, wallet embebida con fees patrocinados y rampa local, junto al flujo MWA. |
-| **Firecrawl** | `/v1/scrape` en Markdown con extracción JSON y aislamiento anti-prompt-injection. |
-| **ElevenLabs** | STT `scribe_v2`, TTS en español y Signed URL de ElevenAgents; sin `speechSynthesis`. |
-| **Supabase** | Postgres + Storage `pact-evidences` + Realtime para pactos y auditorías. |
-
-### Móvil y entrega final
-
-```powershell
-npm run doctor --prefix apps/mobile
-npm run android --prefix apps/mobile      # con emulador/SDK Android
-npm run apk --prefix apps/mobile          # EAS build --platform android --profile apk
-```
-
-La web pública sirve `/pact/[id]` (recibo auditable) y `/demo-target` (panel editable en vivo para demostrar rechazo hablado y liberación). El video final dura **1:50** (cumple ≤ 2 min de Pollar y < 3 min de Solana).
+1. **0:00 – 0:20 (Problema y Acceso Dual):** Muestra la pantalla móvil con conexión **MWA / Seeker Verified (0% Fee)** junto al login con Google y rampa QR de **Pollar**.
+2. **0:20 – 0:45 (Pacto por Voz y Custodia USDC):** Dicta en español el acuerdo para la web de Estudio Norte → Gemini genera el checklist → firma y bloquea USDC en la bóveda PDA en Solana Devnet.
+3. **0:45 – 1:15 (Rechazo Auditable + Escudo Anti-Injection):** En `/demo-target` desactiva el botón de WhatsApp y activa el texto de *Prompt Injection* → pulsa **Auditar entrega web** → **ElevenLabs** explica en español que bloqueó la manipulación y que falta el botón de WhatsApp mientras los USDC siguen protegidos.
+4. **1:15 – 1:50 (Corrección, Liquidación <1s y Recibo `/pact/[id]`):** Reactiva WhatsApp y quita la inyección en `/demo-target` → vuelve a pulsar **Auditar entrega web** → liberación atómica de USDC al proveedor en Solana + confirmación hablada + apertura del certificado `/pact/[id]` mostrando `SHA-256 VERIFICADO EN CADENA`.

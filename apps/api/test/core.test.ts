@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-// El API carga .env desde la raíz; estos valores solo afectan al proceso de test.
+// El API carga .env desde la raíz; estos valores aíslan el proceso de test de cualquier .env local.
 process.env.CHASKI_API_AUTOLISTEN = "0";
+process.env.CHASKI_DEMO_MODE = "";
 process.env.FIRECRAWL_ALLOWED_DOMAINS = "example.com";
 process.env.CHASKI_TEST_SECRET = "valor-super-secreto-123";
 // Clave ficticia de prueba: el test de parse-pact simula la respuesta de Gemini.

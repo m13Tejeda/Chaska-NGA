@@ -8,26 +8,40 @@ import {
   detectPromptInjection,
   scrapeSnapshot,
 } from "./lib/firecrawl";
-import { evaluatePactEvidence, parsePactFromText, verdictSpeech, type PactVerdict } from "./lib/ai";
+import {
+  evaluateFieldEvidence,
+  evaluatePactEvidence,
+  parsePactFromText,
+  verdictSpeech,
+  type PactVerdict,
+} from "./lib/ai";
 import { getAgentSignedUrl, synthesizeSpanish, transcribeAudio } from "./lib/elevenlabs";
 import {
   downloadSnapshot,
+  getLocalBlob,
   getPact,
+  getProfileByUserId,
+  getUserFromAccessToken,
   insertAuditLog,
   insertPact,
   listAuditLogs,
+  listRecentPacts,
   patchAuditLog,
   patchPactByCode,
+  recordAuthSecurityEvent,
   signedSnapshotUrl,
   uploadPhoto,
   uploadSnapshot,
+  useMemoryStore,
   type AuditLogRow,
   type PactRow,
 } from "./lib/supabase";
 import {
   assertChainReady,
   fetchPactOnChain,
+  isLocalDemoMode,
   prepareCreatePact,
+  prepareMarkDisputed,
   prepareRefund,
   recordAudit,
   snapshotEvidenceHash,
@@ -39,7 +53,22 @@ class HttpError extends Error {
 }
 
 const app = express();
-app.use(express.json({ limit: "1mb" }));
+
+// CORS habilitado para Visor Público (apps/web) y cliente móvil Expo.
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
+// 12 MB para soportar fotos georreferenciadas en base64 desde cámara nativa móvil.
+app.use(express.json({ limit: "12mb" }));
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024 },
@@ -58,6 +87,7 @@ const asyncRoute = (handler: Handler) => (req: Request, res: Response, next: Nex
 };
 
 function requireEnv(names: string[]): void {
+  if (isLocalDemoMode()) return;
   const missing = names.filter((name) => !String(process.env[name] ?? "").trim());
   if (missing.length) throw new HttpError(503, `Configuración faltante: ${missing.join(", ")}`);
 }
@@ -90,10 +120,19 @@ function criteriaObject(raw: unknown): Record<string, unknown> {
 }
 
 function checklistFrom(criteria: Record<string, unknown>): string[] {
-  if (!Array.isArray(criteria.checklist)) return [];
-  return criteria.checklist
-    .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-    .slice(0, 20);
+  if (Array.isArray(criteria.checklist)) {
+    return criteria.checklist
+      .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      .slice(0, 20);
+  }
+  if (typeof criteria.description === "string" && criteria.description.trim()) {
+    return criteria.description
+      .split(/[;\n]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .slice(0, 20);
+  }
+  return [];
 }
 
 function deadlineIso(value: unknown): string {
@@ -108,13 +147,33 @@ function deadlineIso(value: unknown): string {
 /** Legacy evidence view derivada de audit_logs (móvil/web siguen leyendo `evidence`). */
 function legacyEvidence(pact: PactRow, logRow: AuditLogRow): Record<string, unknown> {
   return {
+    id: logRow.id,
     source_url: pact.target_url,
     snapshot_sha256: logRow.evidence_hash,
     verdict: logRow.approved === true ? "approved" : "rejected",
     confidence: logRow.approved === true ? 1 : 0,
     rationale: logRow.reasoning,
+    missing_items: logRow.missing_items,
     injected: logRow.prompt_injection_detected === true,
+    solana_tx_signature: logRow.solana_tx_signature,
     created_at: logRow.created_at,
+  };
+}
+
+/** Enriquecimiento retrocompatible de PactRow para que PactView.tsx, apps/mobile y clientes nuevos reciban el 100% de campos. */
+function presentPact(pact: PactRow, auditLogs: AuditLogRow[] = []): Record<string, unknown> {
+  const latest = auditLogs[0];
+  return {
+    ...pact,
+    uuid: pact.id,
+    id: pact.pact_code,
+    pda: pact.pda_address,
+    amount: `${pact.amount_usdc} USDC`,
+    signature: latest?.solana_tx_signature ?? pact.tx_signature,
+    source_url: pact.target_url,
+    evidence_hash: latest?.evidence_hash ?? null,
+    audit_verdict: latest ? (latest.approved ? "approved" : "rejected") : null,
+    criteria: JSON.stringify(pact.criteria_json),
   };
 }
 
@@ -240,7 +299,13 @@ async function verifyPact(
 
   let solanaTx: string;
   try {
-    solanaTx = await recordAudit(pact.pda_address, evidenceHash, verdict.approved);
+    solanaTx = await recordAudit(pact.pda_address, evidenceHash, verdict.approved, {
+      pactId: pact.pact_code,
+      creator: pact.creator_wallet,
+      worker: pact.worker_wallet,
+      amount: String(Math.round(Number(pact.amount_usdc) * 1_000_000)),
+      criteriaHash: pact.criteria_hash,
+    });
   } catch (error) {
     throw new HttpError(
       502,
@@ -279,15 +344,28 @@ app.get("/health", (_req, res) => {
   res.json({
     ok: true,
     service: "chaski-api",
+    mode: isLocalDemoMode() ? "local-demo" : "devnet-live",
     cluster: process.env.SOLANA_CLUSTER ?? "devnet",
-    programId: config.programId ? "configurado" : "sin configurar",
+    programId: config.programId ? "configurado" : "default-devnet",
+    storage: useMemoryStore() ? "memory" : "supabase",
     secrets: {
       firecrawl: Boolean(config.firecrawlApiKey),
       elevenlabs: Boolean(config.elevenLabsApiKey),
-      gemini: Boolean(config.geminiApiKey),
+      gemini: Boolean(process.env.GEMINI_API_KEY || config.geminiApiKey),
       supabase: Boolean(config.supabaseUrl && config.supabaseServiceRoleKey),
     },
   });
+});
+
+// Descarga directa de snapshots cuando se opera en CHASKI_DEMO_MODE=local sin Supabase Storage externo.
+app.get("/local-storage/:encodedPath", (req, res) => {
+  const storagePath = decodeURIComponent(req.params.encodedPath);
+  const blob = getLocalBlob(storagePath);
+  if (!blob) {
+    res.status(404).json({ error: "Snapshot local no encontrado" });
+    return;
+  }
+  res.type(blob.contentType).send(blob.bytes);
 });
 
 // --- Voz (ElevenLabs + Gemini Structured Outputs) -----------------------------
@@ -312,6 +390,14 @@ app.post("/voice/transcribe", upload.single("audio"), asyncRoute(async (req, res
   res.json({ text, language: config.elevenLabsSttLanguage, model: config.elevenLabsSttModel });
 }));
 
+app.get("/voice/speak", asyncRoute(async (req, res) => {
+  requireEnv(["ELEVENLABS_API_KEY"]);
+  const text = String(req.query?.text ?? "");
+  if (!text.trim()) throw new HttpError(400, "Falta 'text'");
+  const audio = await synthesizeSpanish(text);
+  res.type("audio/mpeg").send(audio);
+}));
+
 app.post("/voice/speak", asyncRoute(async (req, res) => {
   requireEnv(["ELEVENLABS_API_KEY"]);
   const text = String(req.body?.text ?? "");
@@ -325,7 +411,56 @@ app.get("/voice/agent-url", asyncRoute(async (_req, res) => {
   res.json({ signedUrl });
 }));
 
+// --- Autenticación y Perfil KYC (Supabase Auth + public.profiles) ----------
+app.get("/api/auth/me", asyncRoute(async (req, res) => {
+  const authHeader = String(req.headers.authorization ?? "");
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!token) throw new HttpError(401, "Falta token de sesión Bearer");
+  const user = await getUserFromAccessToken(token);
+  if (!user) throw new HttpError(401, "Sesión inválida o expirada");
+  const profile = await getProfileByUserId(user.id);
+  res.json({ user, profile });
+}));
+
+app.post("/api/auth/security-event", asyncRoute(async (req, res) => {
+  const authHeader = String(req.headers.authorization ?? "");
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const user = token ? await getUserFromAccessToken(token) : null;
+  const eventType = String(req.body?.eventType ?? "").trim();
+  const allowedEvents = new Set([
+    "signup",
+    "login_success",
+    "login_failure",
+    "logout",
+    "kyc_submitted",
+  ]);
+  if (!allowedEvents.has(eventType)) throw new HttpError(400, "Tipo de evento inválido");
+  const ipRaw = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim();
+  const ipAddress = ipRaw && /^[0-9a-fA-F:.]+$/.test(ipRaw) ? ipRaw : null;
+  await recordAuthSecurityEvent({
+    userId: user?.id ?? null,
+    email: user?.email ?? (typeof req.body?.email === "string" ? req.body.email.slice(0, 200) : null),
+    eventType,
+    ipAddress,
+    userAgent: String(req.headers["user-agent"] ?? "").slice(0, 300) || null,
+    metadata: typeof req.body?.metadata === "object" && req.body.metadata ? req.body.metadata : {},
+  }).catch((error) => log("warn", "No se pudo registrar evento de seguridad", { message: redact(String(error)) }));
+  res.json({ ok: true });
+}));
+
 // --- Pactos ----------------------------------------------------------------
+app.get("/api/pacts", asyncRoute(async (_req, res) => {
+  requireEnv(["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]);
+  const rows = await listRecentPacts(15);
+  const items = await Promise.all(
+    rows.map(async (row) => {
+      const logs = await listAuditLogs(row.id).catch(() => []);
+      return presentPact(row, logs);
+    }),
+  );
+  res.json({ pacts: items });
+}));
+
 app.post("/pacts/prepare", asyncRoute(async (req, res) => {
   requireEnv(["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]);
   const body = req.body ?? {};
@@ -339,6 +474,9 @@ app.post("/pacts/prepare", asyncRoute(async (req, res) => {
   if (!body.criteria) throw new HttpError(400, "Falta 'criteria'");
   for (const field of ["creator", "worker", "mint"]) {
     if (!body[field]) throw new HttpError(400, `Falta '${field}'`);
+  }
+  if (String(body.creator) === String(body.worker)) {
+    throw new HttpError(400, "El beneficiario (worker) debe ser distinto de la wallet creadora");
   }
 
   const criteria = criteriaObject(body.criteria);
@@ -380,9 +518,10 @@ app.post("/pacts/prepare", asyncRoute(async (req, res) => {
 app.post("/pacts/submit", asyncRoute(async (req, res) => {
   const signed = String(req.body?.signedTransaction ?? "");
   if (!signed) throw new HttpError(400, "Falta 'signedTransaction'");
-  const signature = await submitSignedTransaction(signed);
   const pactId = validPactId(String(req.body?.pactId ?? ""));
-  await patchPactByCode(pactId, { tx_signature: signature }).catch(() => undefined);
+  const existing = await getPact(pactId).catch(() => null);
+  const signature = await submitSignedTransaction(signed, existing?.pda_address);
+  await patchPactByCode(pactId, { tx_signature: signature, status: "funded" }).catch(() => undefined);
   res.json({ signature });
 }));
 
@@ -395,10 +534,9 @@ app.get("/pacts/:id", asyncRoute(async (req, res) => {
     snapshotUrl = await signedSnapshotUrl(latestWithSnapshot.snapshot_storage_path).catch(() => null);
   }
   res.json({
-    pact,
+    pact: presentPact(pact, auditLogs),
     audit_logs: auditLogs,
     snapshotUrl,
-    // Alias de compatibilidad para móvil/web: se deriva de audit_logs.
     evidence: auditLogs.map((row) => legacyEvidence(pact, row)),
   });
 }));
@@ -435,9 +573,14 @@ app.get("/api/pacts/:id/onchain", asyncRoute(async (req, res) => {
     throw new HttpError(503, `Verificación on-chain no disponible: ${redact(String(error)).slice(0, 240)}`);
   }
   const pact = await getPact(validLookupId(req.params.id));
-  const details = await fetchPactOnChain(pact.creator_wallet, pact.pact_code, pact.tx_signature);
   const auditLogs = await listAuditLogs(pact.id);
   const latestWithSnapshot = auditLogs.find((row) => row.snapshot_storage_path);
+  const details = await fetchPactOnChain(pact.creator_wallet, pact.pact_code, pact.tx_signature, {
+    status: pact.status,
+    evidenceHash: latestWithSnapshot?.evidence_hash ?? null,
+    criteriaHash: pact.criteria_hash,
+    amount: String(Math.round(Number(pact.amount_usdc) * 1_000_000)),
+  });
   let hashValid = false;
   if (latestWithSnapshot?.snapshot_storage_path) {
     try {
@@ -450,39 +593,139 @@ app.get("/api/pacts/:id/onchain", asyncRoute(async (req, res) => {
   res.json({ ...details, hashValid });
 }));
 
-/** Evidencia de campo: foto + geolocalización capturadas en la app nativa. */
-app.post("/pacts/:id/evidence", asyncRoute(async (req, res) => {
+/** Verificación completa de servicio físico móvil (Foto en vivo + GPS Haversine + Gemini Vision + Solana). */
+async function handleFieldEvidence(req: Request, res: Response, pactLookup: string, settleOnChain: boolean) {
   requireEnv(["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]);
-  const pact = await getPact(validLookupId(req.params.id));
+  const pact = await getPact(pactLookup);
   const photoBase64 = String(req.body?.photoBase64 ?? "");
-  const latitude = Number(req.body?.latitude);
-  const longitude = Number(req.body?.longitude);
+  const latitude = Number(req.body?.latitude ?? req.body?.telemetry?.latitude);
+  const longitude = Number(req.body?.longitude ?? req.body?.telemetry?.longitude);
+  const isMockedLocation = Boolean(req.body?.isMockedLocation ?? req.body?.telemetry?.is_mocked_location);
   if (!photoBase64 || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     throw new HttpError(400, "Faltan photoBase64, latitude o longitude");
   }
-  const path = await uploadPhoto(pact.pact_code, Buffer.from(photoBase64, "base64"));
-  const payload = { path, latitude, longitude, capturedAt: new Date().toISOString() };
-  await insertAuditLog({
+
+  const photoBytes = Buffer.from(photoBase64.replace(/^data:image\/\w+;base64,/, ""), "base64");
+  const photoPath = await uploadPhoto(pact.pact_code, photoBytes);
+  const capturedAt = new Date().toISOString();
+
+  if (!settleOnChain) {
+    const payload = { path: photoPath, latitude, longitude, capturedAt };
+    await insertAuditLog({
+      pact_id: pact.id,
+      evidence_hash: sha256Hex(canonicalJson(payload)),
+      snapshot_storage_path: photoPath,
+      approved: false,
+      reasoning: "Evidencia fotográfica y GPS registrada.",
+      missing_items: [],
+      prompt_injection_detected: false,
+      solana_tx_signature: null,
+      audio_url: null,
+    }).catch((error) => log("warn", "No se pudo registrar evidencia de campo", { message: redact(String(error)) }));
+    const url = await signedSnapshotUrl(photoPath).catch(() => null);
+    res.json({ url, ...payload });
+    return;
+  }
+
+  const criteria = criteriaObject(pact.criteria_json);
+  const rawGeo = criteria.targetGeo as { latitude?: number; longitude?: number; maxRadiusMeters?: number } | undefined;
+  const targetGeo =
+    rawGeo && Number.isFinite(Number(rawGeo.latitude)) && Number.isFinite(Number(rawGeo.longitude))
+      ? {
+          latitude: Number(rawGeo.latitude),
+          longitude: Number(rawGeo.longitude),
+          maxRadiusMeters: Number(rawGeo.maxRadiusMeters ?? 250),
+        }
+      : undefined;
+
+  const evalResult = await evaluateFieldEvidence({
+    checklist: checklistFrom(criteria),
+    photoBase64,
+    latitude,
+    longitude,
+    isMockedLocation,
+    targetGeo,
+  });
+
+  const verdict: PactVerdict = {
+    approved: evalResult.approved,
+    reasoning: evalResult.reasoning,
+    missing_items: evalResult.missing_items,
+    prompt_injection_detected: false,
+  };
+  const telemetrySummary = `photo_sha256=${sha256Hex(photoBytes)};lat=${latitude};lng=${longitude};dist_m=${evalResult.distanceMeters ?? "na"}`;
+  const evidenceHash = evidenceDigest(telemetrySummary, verdict);
+  const snapshotBytes = Buffer.from(canonicalJson({ markdown: telemetrySummary, verdict }), "utf8");
+  const snapshotPath = await uploadSnapshot(pact.pact_code, snapshotBytes);
+
+  const auditRow = await insertAuditLog({
     pact_id: pact.id,
-    evidence_hash: sha256Hex(canonicalJson(payload)),
-    snapshot_storage_path: path,
-    approved: false,
-    reasoning: "Evidencia de campo registrada; pendiente de verificación.",
-    missing_items: [],
+    evidence_hash: evidenceHash,
+    snapshot_storage_path: snapshotPath,
+    approved: verdict.approved,
+    reasoning: verdict.reasoning,
+    missing_items: verdict.missing_items,
     prompt_injection_detected: false,
     solana_tx_signature: null,
     audio_url: null,
-  }).catch((error) => log("warn", "No se pudo registrar la evidencia de campo", { message: redact(String(error)) }));
-  const url = await signedSnapshotUrl(path).catch(() => null);
-  res.json({ url, ...payload });
+  });
+
+  const solanaTx = await recordAudit(pact.pda_address, evidenceHash, verdict.approved);
+  await patchAuditLog(auditRow.id, { solana_tx_signature: solanaTx }).catch(() => undefined);
+  await patchPactByCode(pact.pact_code, {
+    tx_signature: solanaTx,
+    status: verdict.approved ? "released" : "rejected",
+  }).catch(() => undefined);
+
+  let audioBase64: string | undefined;
+  if (config.elevenLabsApiKey) {
+    audioBase64 = await synthesizeSpanish(verdictSpeech(verdict, pact.pact_code))
+      .then((buf) => buf.toString("base64"))
+      .catch(() => undefined);
+  }
+
+  const url = await signedSnapshotUrl(photoPath).catch(() => null);
+  res.json({
+    ...buildVerifyResponse({
+      approved: verdict.approved,
+      reasoning: verdict.reasoning,
+      missing_items: verdict.missing_items,
+      evidenceHash,
+      solanaTx,
+      audioBase64,
+    }),
+    photoPath,
+    photoUrl: url,
+    distanceMeters: evalResult.distanceMeters,
+  });
+}
+
+app.post("/api/pacts/verify-field-evidence", asyncRoute(async (req, res) => {
+  const pactId = validLookupId(String(req.body?.pactId ?? req.body?.pact_id ?? ""));
+  await handleFieldEvidence(req, res, pactId, true);
+}));
+
+app.post("/pacts/:id/evidence", asyncRoute(async (req, res) => {
+  const pactId = validLookupId(req.params.id);
+  const settle = req.body?.verify === true;
+  await handleFieldEvidence(req, res, pactId, settle);
 }));
 
 app.post("/pacts/:id/refund/prepare", asyncRoute(async (req, res) => {
   const pact = await getPact(validLookupId(req.params.id));
-  if (!["funded", "pending"].includes(pact.status)) {
-    throw new HttpError(409, "Solo se pueden reembolsar pactos fondeados o pendientes");
+  if (!["funded", "pending", "rejected", "rejectedaudit", "changes_requested"].includes(pact.status.toLowerCase())) {
+    throw new HttpError(409, "El estado actual del pacto no permite reembolso por expiración");
   }
   res.json(await prepareRefund(pact.pda_address));
+}));
+
+app.post("/pacts/:id/dispute/prepare", asyncRoute(async (req, res) => {
+  const pact = await getPact(validLookupId(req.params.id));
+  const caller = String(req.body?.caller ?? pact.creator_wallet);
+  if (!["funded", "pending", "rejected", "rejectedaudit"].includes(pact.status.toLowerCase())) {
+    throw new HttpError(409, "Solo se pueden disputar pactos activos antes de su liquidación");
+  }
+  res.json(await prepareMarkDisputed(pact.pda_address, caller));
 }));
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -498,7 +741,12 @@ let activeServer: ReturnType<typeof app.listen> | null = null;
 export function listenApi(port = config.port): ReturnType<typeof app.listen> {
   if (activeServer) return activeServer;
   activeServer = app.listen(port, () => {
-    log("info", `API lista en :${port} (verifier: ${process.env.VERIFIER_KEYPAIR_PATH ? "configurado" : "sin configurar"})`);
+    log(
+      "info",
+      `API lista en :${port} (modo: ${isLocalDemoMode() ? "local-demo" : "devnet-live"}, verifier: ${
+        process.env.VERIFIER_KEYPAIR_PATH ? "configurado" : isLocalDemoMode() ? "efímero-demo" : "sin configurar"
+      })`,
+    );
   });
   return activeServer;
 }

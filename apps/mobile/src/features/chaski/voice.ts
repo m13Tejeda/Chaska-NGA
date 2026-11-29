@@ -3,9 +3,9 @@ import { AudioModule, RecordingPresets, createAudioPlayer, setAudioModeAsync, us
 import * as FileSystem from 'expo-file-system/legacy'
 import { useCallback, useState } from 'react'
 
-import { api } from './api'
+import { api, type ParsedVoicePact } from './api'
 
-/** STT/TTS reales de ElevenLabs a través de apps/api; nunca speechSynthesis. */
+/** STT/TTS reales de ElevenLabs + Gemini Structured Outputs a través de apps/api; nunca speechSynthesis. */
 export function useVoice() {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY)
   const [transcript, setTranscript] = useState('')
@@ -32,6 +32,20 @@ export function useVoice() {
     }
   }, [recorder])
 
+  const stopAndParsePact = useCallback(async (): Promise<ParsedVoicePact> => {
+    setBusy(true)
+    try {
+      recorder.stop()
+      const uri = recorder.uri
+      if (!uri) throw new Error('No se grabó audio')
+      const parsed = await api.parseVoicePact(uri, 'pacto.m4a', 'audio/mp4')
+      setTranscript(parsed.transcript)
+      return parsed
+    } finally {
+      setBusy(false)
+    }
+  }, [recorder])
+
   const speak = useCallback(async (text: string) => {
     if (!text.trim()) return
     const path = `${FileSystem.cacheDirectory}chaski-tts-${Date.now()}.mp3`
@@ -40,7 +54,7 @@ export function useVoice() {
     createAudioPlayer({ uri: result.uri }).play()
   }, [])
 
-  return { recorder, transcript, busy, start, stopAndTranscribe, speak }
+  return { recorder, transcript, busy, start, stopAndTranscribe, stopAndParsePact, speak }
 }
 
 /** Reproduce el MP3 que `/pacts/:id/audit` devuelve en base64. */

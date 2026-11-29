@@ -191,30 +191,106 @@ describe("chaski_escrow", () => {
     assert.equal(await balance(vault), AMOUNT);
   });
 
-  it("records a rejected audit without moving funds", async () => {
+  it("records a rejected audit without moving funds and then releases on re-audit", async () => {
     const { pda, vault } = await setupPact(3600);
-    const rejectHash = sha256("evidence: negative verdict");
+    const rejectHash = sha256("evidence: negative verdict - missing whatsapp button");
+    const approvedHash = sha256("evidence: positive verdict - fixed landing page");
     const workerBefore = await balance(workerAta);
 
-    const signature = await program.methods
+    const rejectSig = await program.methods
       .recordAuditAndRelease(rejectHash, false)
       .accounts({
         pact: pda,
         vault,
         worker: worker.publicKey,
         workerAta,
-        signer: payer.publicKey,
+        signer: verifier.publicKey,
       })
+      .signers([verifier])
       .rpc();
 
-    const event = await eventData<{ evidenceHash: number[] }>(signature, "AuditRejected");
-    assert.deepEqual(Array.from(event.evidenceHash), rejectHash);
+    const rejectEvent = await eventData<{ evidenceHash: number[] }>(rejectSig, "AuditRejected");
+    assert.deepEqual(Array.from(rejectEvent.evidenceHash), rejectHash);
     assert.equal(await balance(vault), AMOUNT);
     assert.equal(await balance(workerAta), workerBefore);
 
-    const account = await program.account.pactAccount.fetch(pda);
-    assert.ok("rejectedAudit" in (account.status as any));
-    assert.deepEqual(Array.from(account.evidenceHash as any), rejectHash);
+    const afterReject = await program.account.pactAccount.fetch(pda);
+    assert.ok("rejectedAudit" in (afterReject.status as any));
+    assert.deepEqual(Array.from(afterReject.evidenceHash as any), rejectHash);
+
+    // Re-audit after freelancer fixes the missing requirement: must succeed and release!
+    const releaseSig = await program.methods
+      .recordAuditAndRelease(approvedHash, true)
+      .accounts({
+        pact: pda,
+        vault,
+        worker: worker.publicKey,
+        workerAta,
+        signer: verifier.publicKey,
+      })
+      .signers([verifier])
+      .rpc();
+
+    const releaseEvent = await eventData<{ amount: BN; evidenceHash: number[] }>(
+      releaseSig,
+      "PactReleased",
+    );
+    assert.equal(Number(releaseEvent.amount), AMOUNT);
+    assert.deepEqual(Array.from(releaseEvent.evidenceHash), approvedHash);
+    assert.equal(await balance(vault), 0);
+    assert.equal(await balance(workerAta), workerBefore + AMOUNT);
+
+    const afterRelease = await program.account.pactAccount.fetch(pda);
+    assert.ok("released" in (afterRelease.status as any));
+    assert.deepEqual(Array.from(afterRelease.evidenceHash as any), approvedHash);
+  });
+
+  it("freezes unilateral refund when marked disputed and resolves via verifier", async () => {
+    const { pda, vault } = await setupPact(2);
+
+    const disputeSig = await program.methods
+      .markDisputed()
+      .accounts({
+        pact: pda,
+        caller: worker.publicKey,
+      })
+      .signers([worker])
+      .rpc();
+
+    await eventData(disputeSig, "PactDisputed");
+    const disputed = await program.account.pactAccount.fetch(pda);
+    assert.ok("disputed" in (disputed.status as any));
+
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+
+    // Even after deadline, unilateral refund_expired is blocked while Disputed
+    await assert.rejects(
+      program.methods
+        .refundExpired()
+        .accounts({
+          pact: pda,
+          vault,
+          creatorAta,
+          creator: payer.publicKey,
+        })
+        .rpc(),
+      /6005/,
+    );
+
+    // Verifier resolves the dispute in favor of worker
+    await program.methods
+      .recordAuditAndRelease(evidenceHash, true)
+      .accounts({
+        pact: pda,
+        vault,
+        worker: worker.publicKey,
+        workerAta,
+        signer: verifier.publicKey,
+      })
+      .signers([verifier])
+      .rpc();
+
+    assert.equal(await balance(vault), 0);
   });
 
   it("refunds the creator after the deadline and blocks a second refund", async () => {

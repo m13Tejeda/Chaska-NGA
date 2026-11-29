@@ -36,7 +36,7 @@ export async function synthesizeSpanish(text: string): Promise<Buffer> {
       body: JSON.stringify({
         text: text.slice(0, 5000),
         model_id: config.elevenLabsTtsModel,
-        voice_settings: { stability: 0.5, similarity_boost: 0.75, language: "es" },
+        voice_settings: { stability: 0.5, similarity_boost: 0.75 },
       }),
     },
   );

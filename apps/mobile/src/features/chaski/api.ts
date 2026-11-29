@@ -2,8 +2,9 @@ import { route } from './config'
 
 export type Pact = {
   id: string
+  title?: string
   pda: string
-  status: 'pending' | 'released' | 'refunded'
+  status: 'pending' | 'funded' | 'rejected' | 'disputed' | 'released' | 'refunded' | string
   audit_verdict: 'approved' | 'rejected' | null
   amount: string
   deadline: string
@@ -21,7 +22,17 @@ export type Evidence = {
   verdict?: string
   confidence?: number | string
   rationale?: string
+  missing_items?: string[]
   injected?: boolean
+}
+
+export type ParsedVoicePact = {
+  title: string
+  amount_usdc: number
+  target_url: string
+  deadline_hours: number
+  checklist: string[]
+  transcript: string
 }
 
 export type PactDetail = { pact: Pact; evidence: Evidence[]; snapshotUrl: string | null }
@@ -38,7 +49,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ ok: boolean }>('/health'),
+  health: () => request<{ ok: boolean; mode?: string }>('/health'),
   getPact: (id: string) => request<PactDetail>(`/pacts/${encodeURIComponent(id)}`),
   prepare: (input: Record<string, unknown>) =>
     request<{
@@ -47,12 +58,9 @@ export const api = {
       vault: string
       blockhash: string
       pactId: string
-      criteriaHash: number[]
+      criteriaHash: string
       verifierAgent: string
-    }>(
-      '/pacts/prepare',
-      { method: 'POST', body: JSON.stringify(input) },
-    ),
+    }>('/pacts/prepare', { method: 'POST', body: JSON.stringify(input) }),
   submit: (pactId: string, signedTransaction: string) =>
     request<{ signature: string }>('/pacts/submit', {
       method: 'POST',
@@ -64,14 +72,27 @@ export const api = {
       evidenceHash: string
       signature: string
       rationale: string
+      missing_items?: string[]
       injected: boolean
       audioBase64?: string
     }>(`/pacts/${encodeURIComponent(id)}/audit`, {
       method: 'POST',
       body: JSON.stringify({ sourceUrl, speak }),
     }),
-  saveFieldEvidence: (id: string, input: { photoBase64: string; latitude: number; longitude: number }) =>
-    request<{ path: string; url: string | null }>(`/pacts/${encodeURIComponent(id)}/evidence`, {
+  saveFieldEvidence: (
+    id: string,
+    input: { photoBase64: string; latitude: number; longitude: number; isMockedLocation?: boolean; verify?: boolean },
+  ) =>
+    request<{
+      approved?: boolean
+      reasoning?: string
+      evidenceHash?: string
+      solanaTx?: string
+      audioBase64?: string
+      photoPath?: string
+      path?: string
+      url?: string | null
+    }>(`/pacts/${encodeURIComponent(id)}/evidence`, {
       method: 'POST',
       body: JSON.stringify(input),
     }),
@@ -79,6 +100,11 @@ export const api = {
     request<{ transaction: string }>(`/pacts/${encodeURIComponent(id)}/refund/prepare`, {
       method: 'POST',
       body: '{}',
+    }),
+  prepareDispute: (id: string, caller: string) =>
+    request<{ transaction: string }>(`/pacts/${encodeURIComponent(id)}/dispute/prepare`, {
+      method: 'POST',
+      body: JSON.stringify({ caller }),
     }),
   transcribe: async (uri: string, name: string, type: string) => {
     const form = new FormData()
@@ -88,6 +114,19 @@ export const api = {
     if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`)
     return String(body.text ?? '')
   },
+  parseVoicePact: async (uri: string, name: string, type: string): Promise<ParsedVoicePact> => {
+    const form = new FormData()
+    form.append('audio', { uri, name, type } as unknown as Blob)
+    const response = await fetch(route('/api/voice/parse-pact'), { method: 'POST', body: form })
+    const body = await response.json()
+    if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`)
+    return body as ParsedVoicePact
+  },
+  parseTextPact: (text: string) =>
+    request<ParsedVoicePact>('/api/voice/parse-pact', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
   speakUrl: (text: string) => route(`/voice/speak?text=${encodeURIComponent(text)}`),
   agentUrl: () => request<{ signedUrl: string }>('/voice/agent-url'),
 }

@@ -68,6 +68,8 @@ pub mod chaski_escrow {
 
     /// Records an audit result. Approved audits release the full vault to the
     /// worker; rejected audits keep the funds escrowed and emit `AuditRejected`.
+    /// Re-audits are allowed after `RejectedAudit` once the worker fixes missing items,
+    /// and `Disputed` pacts can also be resolved by the authorized signer.
     pub fn record_audit_and_release(
         ctx: Context<RecordAuditAndRelease>,
         evidence_hash: [u8; HASH_LEN],
@@ -79,7 +81,14 @@ pub mod chaski_escrow {
             signer_key == pact.verifier_agent || signer_key == pact.creator,
             EscrowError::UnauthorizedSigner
         );
-        require!(pact.status == PactStatus::Funded, EscrowError::InvalidStatus);
+        require!(
+            matches!(
+                pact.status,
+                PactStatus::Funded | PactStatus::RejectedAudit | PactStatus::Disputed
+            ),
+            EscrowError::InvalidStatus
+        );
+        require!(evidence_hash != [0u8; HASH_LEN], EscrowError::InvalidEvidenceHash);
 
         pact.evidence_hash = evidence_hash;
         let pact_key = pact.key();
@@ -131,14 +140,18 @@ pub mod chaski_escrow {
     }
 
     /// Returns all funds to the creator after the deadline. Only the creator
-    /// may call it, and only while the pact is still funded.
+    /// may call it, and only while the pact is still funded or in `RejectedAudit`
+    /// (never when `Released`, `Refunded`, or frozen in `Disputed`).
     pub fn refund_expired(ctx: Context<RefundExpired>) -> Result<()> {
         let pact = &mut ctx.accounts.pact;
         require!(
             Clock::get()?.unix_timestamp > pact.deadline,
             EscrowError::NotExpired
         );
-        require!(pact.status == PactStatus::Funded, EscrowError::InvalidStatus);
+        require!(
+            matches!(pact.status, PactStatus::Funded | PactStatus::RejectedAudit),
+            EscrowError::InvalidStatus
+        );
 
         let pact_id = pact.pact_id.clone();
         let pact_key = pact.key();
@@ -171,6 +184,34 @@ pub mod chaski_escrow {
             pact: pact_key,
             creator,
             amount,
+            timestamp: Clock::get()?.unix_timestamp,
+        });
+        Ok(())
+    }
+
+    /// Marks an active pact as `Disputed` before the deadline, freezing unilateral
+    /// `refund_expired` calls until resolved via `record_audit_and_release`.
+    pub fn mark_disputed(ctx: Context<MarkDisputed>) -> Result<()> {
+        let pact = &mut ctx.accounts.pact;
+        let caller_key = ctx.accounts.caller.key();
+        require!(
+            caller_key == pact.creator || caller_key == pact.worker,
+            EscrowError::UnauthorizedSigner
+        );
+        require!(
+            Clock::get()?.unix_timestamp <= pact.deadline,
+            EscrowError::AlreadyExpired
+        );
+        require!(
+            matches!(pact.status, PactStatus::Funded | PactStatus::RejectedAudit),
+            EscrowError::InvalidStatus
+        );
+
+        pact.status = PactStatus::Disputed;
+        emit!(PactDisputed {
+            pact_id: pact.pact_id.clone(),
+            pact: pact.key(),
+            caller: caller_key,
             timestamp: Clock::get()?.unix_timestamp,
         });
         Ok(())
@@ -259,6 +300,13 @@ pub struct RefundExpired<'info> {
     pub token_program: Program<'info, Token>,
 }
 
+#[derive(Accounts)]
+pub struct MarkDisputed<'info> {
+    #[account(mut)]
+    pub pact: Account<'info, PactAccount>,
+    pub caller: Signer<'info>,
+}
+
 #[account]
 #[derive(InitSpace)]
 pub struct PactAccount {
@@ -282,6 +330,7 @@ pub enum PactStatus {
     RejectedAudit,
     Released,
     Refunded,
+    Disputed,
 }
 
 #[event]
@@ -322,6 +371,14 @@ pub struct PactRefunded {
     pub timestamp: i64,
 }
 
+#[event]
+pub struct PactDisputed {
+    pub pact_id: String,
+    pub pact: Pubkey,
+    pub caller: Pubkey,
+    pub timestamp: i64,
+}
+
 #[error_code]
 pub enum EscrowError {
     #[msg("Pact id must be 1..=32 bytes")]
@@ -330,7 +387,7 @@ pub enum EscrowError {
     InvalidAmount,
     #[msg("Deadline must be in the future")]
     InvalidDeadline,
-    #[msg("Signer is not the verifier agent or the creator")]
+    #[msg("Signer is not authorized for this pact operation")]
     UnauthorizedSigner,
     #[msg("Pact has not expired yet")]
     NotExpired,
@@ -348,4 +405,8 @@ pub enum EscrowError {
     InvalidWorkerAta,
     #[msg("Creator token account does not match the pact creator")]
     InvalidCreatorAta,
+    #[msg("Evidence hash cannot be all zeros")]
+    InvalidEvidenceHash,
+    #[msg("Pact has already expired")]
+    AlreadyExpired,
 }

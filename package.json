@@ -5,6 +5,9 @@
   "description": "Chaski / PactoVoice - programmable escrow on Solana Devnet",
   "scripts": {
     "build": "anchor build",
+    "verify": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1",
+    "demo:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo-local.ps1",
+    "test:api": "npm test --prefix apps/api",
     "test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-localnet.ps1",
     "test:anchor": "ts-mocha -p ./tsconfig.json tests/**/*.ts --exit --timeout 60000",
     "keys:sync": "anchor keys sync",

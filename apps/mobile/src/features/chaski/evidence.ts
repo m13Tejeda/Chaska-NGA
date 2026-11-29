@@ -4,8 +4,8 @@ import * as Location from 'expo-location'
 
 import { api } from './api'
 
-/** Foto + GPS reales, tomadas desde la app nativa (nunca un webview). */
-export async function captureFieldEvidence(pactId: string) {
+/** Foto + GPS reales, tomadas desde la cámara nativa (incluye detección anti-spoofing Location.mocked). */
+export async function captureFieldEvidence(pactId: string, verifyOnChain = true) {
   const camera = await ImagePicker.requestCameraPermissionsAsync()
   if (!camera.granted) throw new Error('Permiso de cámara denegado')
   const photo = await ImagePicker.launchCameraAsync({
@@ -17,15 +17,19 @@ export async function captureFieldEvidence(pactId: string) {
 
   const gps = await Location.requestForegroundPermissionsAsync()
   if (!gps.granted) throw new Error('Permiso de ubicación denegado')
-  const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
+  const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High })
   const { uri } = photo.assets[0]
-  const photoBase64 = photo.assets[0].base64 ?? (await FileSystem.readAsStringAsync(uri, {
-    encoding: FileSystem.EncodingType.Base64,
-  }))
+  const photoBase64 =
+    photo.assets[0].base64 ??
+    (await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+    }))
 
   return api.saveFieldEvidence(pactId, {
     photoBase64,
     latitude: position.coords.latitude,
     longitude: position.coords.longitude,
+    isMockedLocation: Boolean(position.mocked),
+    verify: verifyOnChain,
   })
 }

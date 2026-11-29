@@ -13,14 +13,62 @@ import {
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import { config } from "../config";
 import { bytesToHex, canonicalJson, hexToBytes, sha256Hex } from "./hash";
 
-const IDL_PATH = path.resolve(__dirname, "../../../../target/idl/chaski_escrow.json");
+const TARGET_IDL_PATH = path.resolve(__dirname, "../../../../target/idl/chaski_escrow.json");
+const BUNDLED_IDL_PATH = path.resolve(__dirname, "../idl/chaski_escrow.json");
+const DIST_SRC_IDL_PATH = path.resolve(__dirname, "../../src/idl/chaski_escrow.json");
+
+export function resolveIdlPath(): string {
+  if (fs.existsSync(TARGET_IDL_PATH)) return TARGET_IDL_PATH;
+  if (fs.existsSync(BUNDLED_IDL_PATH)) return BUNDLED_IDL_PATH;
+  if (fs.existsSync(DIST_SRC_IDL_PATH)) return DIST_SRC_IDL_PATH;
+  return TARGET_IDL_PATH;
+}
+
 /** ID del programa desplegado; se usa si PROGRAM_ID no está definido en el entorno. */
 export const PROGRAM_ID = config.programId || "Hx3sLTQ2mA8zxUjKCVR7nk11ExaKHrVFybpU697wZC4a";
+
+export function isLocalDemoMode(): boolean {
+  return process.env.CHASKI_DEMO_MODE === "local";
+}
+
+interface SimulatedChainPact {
+  pda: string;
+  pactId: string;
+  creator: string;
+  worker: string;
+  verifierAgent: string;
+  mint: string;
+  amount: string;
+  deadline: number;
+  criteriaHash: string;
+  evidenceHash: string;
+  status: "funded" | "rejectedaudit" | "released" | "refunded" | "disputed";
+  signature: string;
+}
+
+const localChain = new Map<string, SimulatedChainPact>();
+let demoVerifier: Keypair | null = null;
+
+function getDemoVerifier(): Keypair {
+  if (!demoVerifier) demoVerifier = Keypair.generate();
+  return demoVerifier;
+}
+
+function fakeTxSignature(seed: string): string {
+  const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const digest = Buffer.from(sha256Hex(`${seed}:${Date.now()}`), "hex");
+  let out = "";
+  for (let i = 0; i < 64; i++) {
+    out += alphabet[digest[i % digest.length] % alphabet.length];
+  }
+  return out;
+}
 
 export function connection(): Connection {
   return new Connection(config.solanaRpcUrl, config.commitment);
@@ -28,6 +76,9 @@ export function connection(): Connection {
 
 let verifier: Keypair | null = null;
 export function verifierKeypair(): Keypair {
+  if (isLocalDemoMode() && !fs.existsSync(config.verifierKeypairPath)) {
+    return getDemoVerifier();
+  }
   if (!fs.existsSync(config.verifierKeypairPath)) {
     throw new Error(`No existe VERIFIER_KEYPAIR_PATH (${path.basename(config.verifierKeypairPath)})`);
   }
@@ -44,7 +95,9 @@ export function verifierPublicKey(): string {
 
 /** Chequea prerequisites sin imprimir rutas secretas ni claves. */
 export function assertChainReady(): void {
-  if (!fs.existsSync(IDL_PATH)) throw new Error("Falta target/idl/chaski_escrow.json: ejecuta anchor build");
+  if (isLocalDemoMode()) return;
+  const idlPath = resolveIdlPath();
+  if (!fs.existsSync(idlPath)) throw new Error("Falta chaski_escrow.json IDL: ejecuta anchor build");
   verifierKeypair();
 }
 
@@ -71,11 +124,12 @@ class NodeWallet implements Wallet {
 }
 
 let programInstance: Program | null = null;
-/** El IDL lo genera `anchor build` en Fase 1; no se inventa. */
+/** Carga el IDL compilado de target/idl o el IDL empaquetado de apps/api/src/idl. */
 export function program(): Program {
   if (!programInstance) {
-    if (!fs.existsSync(IDL_PATH)) throw new Error("Falta target/idl/chaski_escrow.json: ejecuta anchor build");
-    const idl = JSON.parse(fs.readFileSync(IDL_PATH, "utf8")) as Idl;
+    const idlPath = resolveIdlPath();
+    if (!fs.existsSync(idlPath)) throw new Error("Falta chaski_escrow.json IDL: ejecuta anchor build");
+    const idl = JSON.parse(fs.readFileSync(idlPath, "utf8")) as Idl;
     (idl as Idl & { address: string }).address = PROGRAM_ID;
     programInstance = new Program(idl, provider());
   }
@@ -104,7 +158,7 @@ interface PrepareParams {
   criteriaHash: string;
 }
 
-/** Prepara la tx de creación para que la firme Mobile Wallet Adapter en el móvil. */
+/** Prepara la tx de creación para que la firme Mobile Wallet Adapter / Pollar en el móvil. */
 export async function prepareCreatePact(params: PrepareParams): Promise<{
   transaction: string;
   pda: string;
@@ -119,6 +173,33 @@ export async function prepareCreatePact(params: PrepareParams): Promise<{
   const vault = vaultFor(pda, mint);
   const creatorAta = getAssociatedTokenAddressSync(mint, creator, false);
   const verifierAgent = verifierKeypair().publicKey;
+
+  if (isLocalDemoMode()) {
+    const sig = fakeTxSignature(`create:${params.pactId}`);
+    localChain.set(pda.toBase58(), {
+      pda: pda.toBase58(),
+      pactId: params.pactId,
+      creator: creator.toBase58(),
+      worker: worker.toBase58(),
+      verifierAgent: verifierAgent.toBase58(),
+      mint: mint.toBase58(),
+      amount: String(params.amount),
+      deadline: Number(params.deadline),
+      criteriaHash: params.criteriaHash,
+      evidenceHash: "00".repeat(32),
+      status: "funded",
+      signature: sig,
+    });
+    const dummyBlockhash = "11111111111111111111111111111111";
+    const dummyTx = new Transaction({ feePayer: creator, recentBlockhash: dummyBlockhash });
+    return {
+      transaction: dummyTx.serialize({ verifySignatures: false }).toString("base64"),
+      pda: pda.toBase58(),
+      vault: vault.toBase58(),
+      verifierAgent: verifierAgent.toBase58(),
+      blockhash: dummyBlockhash,
+    };
+  }
 
   const instruction = await program().methods
     .createPact(
@@ -156,7 +237,15 @@ export async function prepareCreatePact(params: PrepareParams): Promise<{
 }
 
 /** Envía la transacción ya firmada por MWA (el backend nunca tiene la clave del creador). */
-export async function submitSignedTransaction(base64: string): Promise<string> {
+export async function submitSignedTransaction(base64: string, pactPda?: string): Promise<string> {
+  if (isLocalDemoMode()) {
+    const sig = fakeTxSignature(`submit:${base64.slice(0, 24)}`);
+    if (pactPda && localChain.has(pactPda)) {
+      const existing = localChain.get(pactPda)!;
+      existing.signature = sig;
+    }
+    return sig;
+  }
   const raw = Buffer.from(base64, "base64");
   return connection().sendRawTransaction(raw, { skipPreflight: false });
 }
@@ -165,22 +254,68 @@ interface PactOnChain {
   creator: PublicKey | string;
   worker: PublicKey | string;
   mint: PublicKey | string;
+  status?: unknown;
 }
 
 async function loadOnChain(pda: string): Promise<{ account: PactOnChain; key: PublicKey }> {
   const key = new PublicKey(pda);
   const accounts = program().account as unknown as Record<string, { fetch: (key: PublicKey) => Promise<unknown> }>;
-  const account = (await accounts.pact.fetch(key)) as PactOnChain;
+  // En Anchor 0.32 el struct Rust `PactAccount` se expone como `accounts.pactAccount`.
+  const fetcher = accounts.pactAccount ?? accounts.pact;
+  if (!fetcher) throw new Error("El IDL no define la cuenta pactAccount");
+  const account = (await fetcher.fetch(key)) as PactOnChain;
   return { account, key };
 }
 
 /** El backend es el verifier: firma y envía directamente release/reject. */
-export async function recordAudit(pda: string, evidenceHash: string, approved: boolean): Promise<string> {
+export async function recordAudit(
+  pda: string,
+  evidenceHash: string,
+  approved: boolean,
+  fallbackMeta?: { pactId?: string; creator?: string; worker?: string; amount?: string; criteriaHash?: string },
+): Promise<string> {
+  if (isLocalDemoMode()) {
+    let entry = localChain.get(pda);
+    if (!entry) {
+      entry = {
+        pda,
+        pactId: fallbackMeta?.pactId ?? "demo-pacto",
+        creator: fallbackMeta?.creator ?? "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        worker: fallbackMeta?.worker ?? "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        verifierAgent: verifierPublicKey(),
+        mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        amount: fallbackMeta?.amount ?? "120000000",
+        deadline: Math.floor(Date.now() / 1000) + 172_800,
+        criteriaHash: fallbackMeta?.criteriaHash ?? "00".repeat(32),
+        evidenceHash,
+        status: "funded",
+        signature: fakeTxSignature(`hydrate:${pda}`),
+      };
+      localChain.set(pda, entry);
+    }
+    entry.evidenceHash = evidenceHash;
+    entry.status = approved ? "released" : "rejectedaudit";
+    entry.signature = fakeTxSignature(`audit:${pda}:${approved}:${evidenceHash}`);
+    return entry.signature;
+  }
+
   const { account, key } = await loadOnChain(pda);
   const mint = new PublicKey(account.mint);
   const worker = new PublicKey(account.worker);
   const vault = vaultFor(key, mint);
   const workerAta = getAssociatedTokenAddressSync(mint, worker, false);
+  const verifierKp = verifierKeypair();
+
+  // Garantiza que la ATA del worker exista antes de liberar o auditar, evitando AccountNotInitialized.
+  const ensureWorkerAtaIx = createAssociatedTokenAccountIdempotentInstruction(
+    verifierKp.publicKey,
+    workerAta,
+    worker,
+    mint,
+    TOKEN_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
+
   return program().methods
     .recordAuditAndRelease(hexToBytes(evidenceHash), approved)
     .accounts({
@@ -188,9 +323,10 @@ export async function recordAudit(pda: string, evidenceHash: string, approved: b
       vault,
       worker,
       workerAta,
-      signer: verifierKeypair().publicKey,
+      signer: verifierKp.publicKey,
       tokenProgram: TOKEN_PROGRAM_ID,
     })
+    .preInstructions([ensureWorkerAtaIx])
     .rpc({ commitment: config.commitment });
 }
 
@@ -234,8 +370,39 @@ export async function fetchPactOnChain(
   creator: string,
   pactId: string,
   fallbackSignature: string | null = null,
+  fallbackHydrate?: { status?: string; evidenceHash?: string | null; criteriaHash?: string; amount?: string },
 ): Promise<PactOnChainView> {
   const { pda } = derivePact(creator, pactId);
+
+  if (isLocalDemoMode()) {
+    const defaultMint = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+    const entry = localChain.get(pda.toBase58());
+    if (!entry) {
+      const mint = new PublicKey(defaultMint);
+      return {
+        pda: pda.toBase58(),
+        status: (fallbackHydrate?.status ?? "funded").toLowerCase(),
+        evidenceHash: fallbackHydrate?.evidenceHash ?? "00".repeat(32),
+        criteriaHash: fallbackHydrate?.criteriaHash ?? "00".repeat(32),
+        amount: fallbackHydrate?.amount ?? "0",
+        mint: defaultMint,
+        vault: vaultFor(pda, mint).toBase58(),
+        signature: fallbackSignature,
+      };
+    }
+    const mint = new PublicKey(entry.mint);
+    return {
+      pda: entry.pda,
+      status: entry.status,
+      evidenceHash: entry.evidenceHash,
+      criteriaHash: entry.criteriaHash,
+      amount: entry.amount,
+      mint: entry.mint,
+      vault: vaultFor(pda, mint).toBase58(),
+      signature: entry.signature ?? fallbackSignature,
+    };
+  }
+
   const accounts = program().account as unknown as Record<
     string,
     { fetch: (key: PublicKey) => Promise<Record<string, unknown>> }
@@ -280,6 +447,20 @@ export function snapshotEvidenceHash(bytes: Buffer): string {
 
 /** Reembolso: lo firma el creador en el móvil, aquí solo se prepara. */
 export async function prepareRefund(pda: string): Promise<{ transaction: string; blockhash: string }> {
+  if (isLocalDemoMode()) {
+    const entry = localChain.get(pda);
+    if (!entry) throw new Error(`PDA ${pda} no encontrado`);
+    if (entry.status === "disputed") throw new Error("El pacto está en disputa y no admite reembolso unilateral");
+    entry.status = "refunded";
+    entry.signature = fakeTxSignature(`refund:${pda}`);
+    const dummyBlockhash = "11111111111111111111111111111111";
+    const dummyTx = new Transaction({
+      feePayer: new PublicKey(entry.creator),
+      recentBlockhash: dummyBlockhash,
+    });
+    return { transaction: dummyTx.serialize({ verifySignatures: false }).toString("base64"), blockhash: dummyBlockhash };
+  }
+
   const { account, key } = await loadOnChain(pda);
   const creator = new PublicKey(account.creator);
   const mint = new PublicKey(account.mint);
@@ -295,6 +476,34 @@ export async function prepareRefund(pda: string): Promise<{ transaction: string;
   const tx = new Transaction().add(instruction);
   const { blockhash } = await connection().getLatestBlockhash("confirmed");
   tx.feePayer = creator;
+  tx.recentBlockhash = blockhash;
+  return { transaction: tx.serialize({ verifySignatures: false }).toString("base64"), blockhash };
+}
+
+/** Disputa: congela el reembolso unilateral antes del vencimiento. */
+export async function prepareMarkDisputed(
+  pda: string,
+  callerWallet: string,
+): Promise<{ transaction: string; blockhash: string }> {
+  const caller = new PublicKey(callerWallet);
+  if (isLocalDemoMode()) {
+    const entry = localChain.get(pda);
+    if (!entry) throw new Error(`PDA ${pda} no encontrado`);
+    entry.status = "disputed";
+    entry.signature = fakeTxSignature(`dispute:${pda}`);
+    const dummyBlockhash = "11111111111111111111111111111111";
+    const dummyTx = new Transaction({ feePayer: caller, recentBlockhash: dummyBlockhash });
+    return { transaction: dummyTx.serialize({ verifySignatures: false }).toString("base64"), blockhash: dummyBlockhash };
+  }
+
+  const key = new PublicKey(pda);
+  const instruction = await program().methods.markDisputed().accounts({
+    pact: key,
+    caller,
+  }).instruction();
+  const tx = new Transaction().add(instruction);
+  const { blockhash } = await connection().getLatestBlockhash("confirmed");
+  tx.feePayer = caller;
   tx.recentBlockhash = blockhash;
   return { transaction: tx.serialize({ verifySignatures: false }).toString("base64"), blockhash };
 }

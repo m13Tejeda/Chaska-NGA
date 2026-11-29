@@ -7,10 +7,10 @@ import QRCode from 'react-native-qrcode-svg'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ShellUiPageHeader as PageHeader } from '@/features/shell/ui/shell-ui-page-header'
 import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
-import { SEEKER_BADGE_LABEL } from '@/features/wallet/util/seeker-badge'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
+import { SEEKER_BADGE_LABEL } from '@/features/wallet/util/seeker-badge'
 
-import { api, type PactDetail } from './api'
+import { api, type PactDetail, type ParsedVoicePact } from './api'
 import { chaskiConfig } from './config'
 import { captureFieldEvidence } from './evidence'
 import { signWithMwa } from './mwa'
@@ -20,21 +20,34 @@ import { usePactRealtime } from './realtime'
 import { parseSolanaPayUri, solanaPayUrl, type ParsedSolanaPay } from './solana-pay'
 import { playBase64Mp3, useVoice } from './voice'
 
+type MobileRole = 'client' | 'freelancer' | 'receipt'
+
+const DEFAULT_DEMO_WORKER = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM'
+const DEFAULT_DEMO_WEB = `${chaskiConfig.apiUrl.replace(':3001', ':3000')}/demo-target`
+
 export function ChaskiFeature() {
   const wallet = useMobileWallet()
   const voice = useVoice()
-  const [pactId, setPactId] = useState('')
-  const [criteria, setCriteria] = useState('La entrega se publicó en la URL de evidencia')
-  const [sourceUrl, setSourceUrl] = useState('https://example.com/demo-target')
-  const [amount, setAmount] = useState('10000')
-  const [worker, setWorker] = useState(chaskiConfig.programId)
-  const [days, setDays] = useState('1')
+  const [role, setRole] = useState<MobileRole>('client')
+  const [showTech, setShowTech] = useState(false)
+  const [pactId, setPactId] = useState('demo-pacto')
+  const [title, setTitle] = useState('Diseño de Página Web — Estudio Norte')
+  const [criteria, setCriteria] = useState(
+    'Sección de precios visible con planes y montos\nBotón directo de contacto por WhatsApp disponible',
+  )
+  const [sourceUrl, setSourceUrl] = useState(DEFAULT_DEMO_WEB)
+  const [usdcAmount, setUsdcAmount] = useState('120')
+  const [worker, setWorker] = useState(DEFAULT_DEMO_WORKER)
+  const [days, setDays] = useState('2')
+  const [vaultAddress, setVaultAddress] = useState<string | null>(null)
   const [initial, setInitial] = useState<PactDetail | null>(null)
-  const [message, setMessage] = useState('Conecta MWA y crea tu primer pacto.')
+  const [message, setMessage] = useState('Elige tu rol arriba: ¿Vas a contratar o vas a entregar un trabajo?')
   const [busy, setBusy] = useState(false)
   const [scannerVisible, setScannerVisible] = useState(false)
   const [scannedPay, setScannedPay] = useState<ParsedSolanaPay | null>(null)
   const { pact, evidence, snapshotUrl, realtimeEnabled } = usePactRealtime(pactId, initial)
+
+  const baseUnits = Math.max(1, Math.round((Number(usdcAmount) || 0) * 1_000_000))
 
   async function run(label: string, action: () => Promise<void>) {
     setBusy(true)
@@ -42,66 +55,124 @@ export function ChaskiFeature() {
     try {
       await action()
     } catch (error) {
-      setMessage(`Error: ${error instanceof Error ? error.message : String(error)}`)
+      setMessage(`Aviso: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setBusy(false)
     }
   }
 
+  function applyParsedPact(parsed: ParsedVoicePact) {
+    if (parsed.title) setTitle(parsed.title)
+    if (parsed.amount_usdc > 0) setUsdcAmount(String(parsed.amount_usdc))
+    if (parsed.target_url) setSourceUrl(parsed.target_url)
+    if (parsed.deadline_hours > 0) setDays(String(Math.max(1, Math.ceil(parsed.deadline_hours / 24))))
+    if (parsed.checklist.length > 0) setCriteria(parsed.checklist.join('\n'))
+  }
+
+  const parseFromAudio = () =>
+    run('Escuchando tu voz y armando las condiciones del trato con IA…', async () => {
+      const parsed = await voice.stopAndParsePact()
+      applyParsedPact(parsed)
+      setMessage(`¡Listo! Se armaron ${parsed.checklist.length} condiciones claras a partir de tu voz.`)
+    })
+
+  const parseFromTypedText = () =>
+    run('Convirtiendo tu texto en puntos claros de revisión…', async () => {
+      const parsed = await api.parseTextPact(`${title}. Monto ${usdcAmount} USDC en ${sourceUrl}. ${criteria}`)
+      applyParsedPact(parsed)
+      setMessage(`Condiciones listas (${parsed.checklist.length} puntos).`)
+    })
+
   const createPact = () =>
-    run('Preparando pacto y solicitando firma MWA…', async () => {
-      if (!wallet.account) throw new Error('Conecta primero tu wallet MWA')
-      const id = `p-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`
+    run('Guardando el dinero en la Bóveda Segura…', async () => {
+      if (!wallet.account) throw new Error('Conecta primero tu cuenta arriba')
+      const id = `trato-${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 90)}`.slice(0, 32)
+      const checklist = criteria
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+
       const prepared = await api.prepare({
         pactId: id,
+        title: title.trim() || `Acuerdo ${id}`,
         creator: wallet.account.address,
         worker: worker.trim(),
         mint: chaskiConfig.usdcMint,
-        amount: Number(amount),
-        deadline: Math.floor(Date.now() / 1000) + Number(days) * 86_400,
-        criteria: { description: criteria.trim(), transcript: voice.transcript || null },
+        amount: baseUnits,
+        amountUsdc: Number(usdcAmount) || 0,
+        deadline: Math.floor(Date.now() / 1000) + Math.max(1, Math.round((Number(days) || 1) * 86_400)),
+        criteria: {
+          title: title.trim(),
+          description: criteria.trim(),
+          checklist,
+          transcript: voice.transcript || null,
+        },
         sourceUrl: sourceUrl.trim(),
         transcript: voice.transcript,
       })
+      setVaultAddress(prepared.vault)
       const signed = await signWithMwa(prepared.transaction, wallet.signTransactions)
       const result = await api.submit(id, signed)
       setPactId(id)
-      setMessage(`Pacto ${id} creado · tx ${result.signature}`)
+      setInitial(await api.getPact(id))
+      setRole('freelancer')
+      setMessage(`🔒 ¡Acuerdo ${id} creado! Tus $${usdcAmount} USD están protegidos. Tx: ${result.signature.slice(0, 10)}…`)
     })
 
   const loadPact = () =>
-    run('Consultando pacto…', async () => {
-      if (!pactId.trim()) throw new Error('Escribe un pactId')
+    run('Buscando información del acuerdo…', async () => {
+      if (!pactId.trim()) throw new Error('Escribe el código del acuerdo')
       const detail = await api.getPact(pactId.trim())
       setInitial(detail)
-      setMessage(`Pacto ${pactId} · estado ${detail.pact.status}`)
+      setMessage(`Acuerdo ${pactId}: estado ${detail.pact.status}`)
     })
 
   const auditPact = () =>
-    run('Firecrawl → Gemini → firma del verifier → TTS…', async () => {
-      if (!pactId.trim()) throw new Error('Crea o carga un pacto antes de auditar')
+    run('El Árbitro IA está revisando la entrega para liberar el pago…', async () => {
+      if (!pactId.trim()) throw new Error('Ingresa el código del acuerdo antes de revisar')
       const result = await api.audit(pactId.trim(), sourceUrl.trim(), true)
-      setMessage(`${result.verdict.toUpperCase()} · hash ${result.evidenceHash}`)
+      setMessage(
+        result.verdict === 'approved'
+          ? `🎉 ¡APROBADO Y PAGADO! ${result.rationale}`
+          : `⏸️ PAGO EN PAUSA: ${result.rationale}`,
+      )
       if (result.audioBase64) await playBase64Mp3(result.audioBase64)
       setInitial(await api.getPact(pactId.trim()))
     })
 
-  const refundPact = () =>
-    run('Preparando reembolso y solicitando firma MWA…', async () => {
-      if (!pactId.trim()) throw new Error('Escribe un pactId')
-      const prepared = await api.prepareRefund(pactId.trim())
-      const signed = await signWithMwa(prepared.transaction, wallet.signTransactions)
-      const result = await api.submit(pactId.trim(), signed)
+  const captureEvidence = () =>
+    run('Tomando foto del trabajo en vivo + ubicación GPS…', async () => {
+      if (!pactId.trim()) throw new Error('Ingresa el código del acuerdo antes')
+      const saved = await captureFieldEvidence(pactId.trim(), true)
+      if (saved.audioBase64) await playBase64Mp3(saved.audioBase64)
       setInitial(await api.getPact(pactId.trim()))
-      setMessage(`Reembolso enviado · tx ${result.signature}`)
+      setMessage(
+        saved.approved !== undefined
+          ? `${saved.approved ? '🎉 Trabajo presencial aprobado' : '⏸️ Evidencia observada'}: ${saved.reasoning ?? ''}`
+          : 'Foto y ubicación guardadas correctamente.',
+      )
     })
 
-  const captureEvidence = () =>
-    run('Tomando foto y GPS reales…', async () => {
-      if (!pactId.trim()) throw new Error('Crea o carga un pacto antes')
+  const disputePact = () =>
+    run('Solicitando revisión humana / disputa…', async () => {
+      if (!wallet.account) throw new Error('Conecta tu cuenta arriba')
+      if (!pactId.trim()) throw new Error('Escribe el código del acuerdo')
+      const prepared = await api.prepareDispute(pactId.trim(), wallet.account.address)
+      const signed = await signWithMwa(prepared.transaction, wallet.signTransactions)
+      await api.submit(pactId.trim(), signed)
+      setInitial(await api.getPact(pactId.trim()))
+      setMessage('⚖️ Acuerdo puesto en revisión; el dinero queda congelado de forma segura.')
+    })
 
-      const saved = await captureFieldEvidence(pactId.trim())
-      setMessage(`Evidencia de campo guardada: ${saved.path ?? saved.url ?? 'ok'}`)
+  const refundPact = () =>
+    run('Recuperando dinero por plazo vencido…', async () => {
+      if (!wallet.account) throw new Error('Conecta tu cuenta arriba')
+      if (!pactId.trim()) throw new Error('Escribe el código del acuerdo')
+      const prepared = await api.prepareRefund(pactId.trim())
+      const signed = await signWithMwa(prepared.transaction, wallet.signTransactions)
+      await api.submit(pactId.trim(), signed)
+      setInitial(await api.getPact(pactId.trim()))
+      setMessage('↩️ Tu dinero fue devuelto a tu cuenta.')
     })
 
   const handleSolanaPayScan = (uri: string) => {
@@ -109,138 +180,204 @@ export function ChaskiFeature() {
       const parsed = parseSolanaPayUri(uri)
       setScannedPay(parsed)
       if (parsed.pactId) setPactId(parsed.pactId)
-      setMessage(`QR Solana Pay leído · recipient ${parsed.recipient}`)
+      setMessage(`Código QR leído correctamente`)
     } catch (error) {
       setMessage(`QR no válido: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
   const payUrl = solanaPayUrl({
-    amount,
+    amount: String(baseUnits),
     label: 'Chaski',
-    message: pactId ? `Pacto ${pactId}` : 'Pago de pacto',
+    message: pactId ? `Acuerdo ${pactId}` : 'Pago protegido',
   })
 
   return (
     <ShellUiPage>
       <PageHeader
-        title="PactoVoice"
-        description="Escrow agéntico en Solana Devnet: voz, evidencia auditada y custodia programable."
+        title="Chaski · Pagos Protegidos"
+        description="Guarda el pago en una bóveda segura; el Árbitro IA revisa el trabajo y libera el dinero en 1 segundo."
       />
 
+      {/* SELECTOR DE ROL CLARO */}
       <View style={styles.card}>
-        <Text style={styles.label}>Wallet MWA</Text>
+        <Text style={styles.label}>¿QUIÉN ERES EN ESTE TRATO?</Text>
+        <View style={styles.row}>
+          <RoleButton
+            active={role === 'client'}
+            label="👤 Soy Cliente"
+            sub="Quiero contratar"
+            onPress={() => setRole('client')}
+          />
+          <RoleButton
+            active={role === 'freelancer'}
+            label="👩‍💻 Freelancer"
+            sub="Entregar y cobrar"
+            onPress={() => setRole('freelancer')}
+          />
+          <RoleButton
+            active={role === 'receipt'}
+            label="🧾 Recibo / QR"
+            sub="Estado del pago"
+            onPress={() => setRole('receipt')}
+          />
+        </View>
+      </View>
+
+      {/* CUENTA / ACCESO DUAL */}
+      <View style={styles.card}>
+        <Text style={styles.section}>Tu Cuenta de Pagos</Text>
         {wallet.account ? (
           <>
-            <Text style={styles.value}>{wallet.account.address}</Text>
+            <Text style={styles.value}>Cuenta conectada: {wallet.account.address.slice(0, 8)}…</Text>
             <SeekerBadge address={wallet.account.address} />
           </>
         ) : (
           <WalletUiConnectButton connect={wallet.connect}>
-            Conectar Phantom / Solflare / Fake Wallet
+            Conectar Billetera Móvil (Solana / Seeker)
           </WalletUiConnectButton>
         )}
-        <Text style={styles.hint}>Realtime {realtimeEnabled ? 'activo (Supabase)' : 'no configurado'}</Text>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.section}>Nuevo pacto</Text>
-        <Field label="Criterios (se hashean en la PDA)" value={criteria} onChange={setCriteria} multiline />
-        <Field label="URL de evidencia" value={sourceUrl} onChange={setSourceUrl} />
-        <Field label="Monto en unidades base de USDC" value={amount} onChange={setAmount} />
-        <Field label="Beneficiario (worker)" value={worker} onChange={setWorker} />
-        <Field label="Vigencia (días)" value={days} onChange={setDays} />
-        <Text style={styles.hint}>Program ID: {chaskiConfig.programId}</Text>
-        <Action disabled={busy || !wallet.account} label="Crear y firmar con MWA" onPress={createPact} />
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.section}>Voz (ElevenLabs)</Text>
-        <Action disabled={busy || voice.busy} label="Grabar criterio" onPress={() => void voice.start()} />
-        <Action
-          disabled={busy || voice.busy}
-          label="Transcribir y usar como criteria"
-          onPress={() => void voice.stopAndTranscribe()}
-        />
-        <Action disabled={busy} label="Escuchar criterio en español" onPress={() => void voice.speak(criteria)} />
-        {voice.transcript ? <Text style={styles.value}>“{voice.transcript}”</Text> : null}
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.section}>Pacto activo</Text>
-        <Field label="Pact ID" value={pactId} onChange={setPactId} />
-        <View style={styles.row}>
-          <Action disabled={busy} label="Consultar" onPress={loadPact} />
-          <Action disabled={busy || !pactId} label="Auditar y liberar" onPress={auditPact} />
-        </View>
-        <View style={styles.row}>
-          <Action disabled={busy || !pactId} label="Foto + GPS" onPress={captureEvidence} />
-          <Action disabled={busy || !pactId} label="Refund tras deadline" onPress={refundPact} />
-        </View>
-        {snapshotUrl ? (
-          <TouchableOpacity
-            onPress={() => void Linking.openURL(snapshotUrl).catch(() => setMessage('No se pudo abrir el snapshot'))}
-          >
-            <Text style={styles.link}>Ver snapshot</Text>
-          </TouchableOpacity>
+        {hasPollar ? (
+          <PollarPanel
+            amount={String(baseUnits)}
+            vaultAddress={vaultAddress}
+            onSelectWorker={(addr) => {
+              setWorker(addr)
+              setMessage(`Cuenta del freelancer actualizada con Pollar`)
+            }}
+          />
         ) : null}
+        <Text style={styles.hint}>Sincronización en vivo: {realtimeEnabled ? 'Activa' : 'Lista'}</Text>
       </View>
 
-      {hasPollar ? (
+      {/* VISTA 1: CLIENTE (CONTRATAR) */}
+      {role === 'client' ? (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.section}>Paso 1: Cuenta por voz qué trabajo necesitas</Text>
+            <Text style={styles.hint}>
+              Habla normal (ej: “Pago 120 dólares si entrega mi web con precios y botón de WhatsApp en 2 días”).
+            </Text>
+            <View style={styles.row}>
+              <Action disabled={busy || voice.busy} label="🎙️ 1. Grabar audio" onPress={() => void voice.start()} />
+              <Action disabled={busy || voice.busy} label="✨ 2. Armar trato con IA" onPress={parseFromAudio} />
+            </View>
+            <View style={styles.row}>
+              <Action disabled={busy} label="Mejorar texto con IA" onPress={parseFromTypedText} />
+              <Action disabled={busy} label="🔊 Escuchar resumen" onPress={() => void voice.speak(criteria)} />
+            </View>
+            {voice.transcript ? <Text style={styles.value}>Dijiste: “{voice.transcript}”</Text> : null}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.section}>Paso 2: Proteger el dinero en la Bóveda</Text>
+            <Field label="¿Qué trabajo vas a contratar?" value={title} onChange={setTitle} />
+            <Field label="¿Cuánto dinero dejarás guardado? (USD)" value={usdcAmount} onChange={setUsdcAmount} />
+            <Field
+              label="¿Qué debe cumplir para cobrar? (1 condición por línea)"
+              value={criteria}
+              onChange={setCriteria}
+              multiline
+            />
+            <Field label="Link donde entregará el trabajo" value={sourceUrl} onChange={setSourceUrl} />
+            <Field label="Cuenta de quien hará el trabajo (Freelancer)" value={worker} onChange={setWorker} />
+            <Field label="Plazo máximo (días)" value={days} onChange={setDays} />
+            <Action
+              disabled={busy || !wallet.account}
+              label={`🔒 Guardar $${usdcAmount} USD en Bóveda Segura`}
+              onPress={createPact}
+            />
+            <Action
+              disabled={busy || !pactId}
+              label="↩️ Si venció el plazo sin entrega: Recuperar mi dinero"
+              onPress={refundPact}
+            />
+          </View>
+        </>
+      ) : null}
+
+      {/* VISTA 2: FREELANCER (ENTREGAR Y COBRAR) */}
+      {role === 'freelancer' ? (
         <View style={styles.card}>
-          <Text style={styles.section}>Pollar · dual auth y pagos</Text>
-          <PollarPanel amount={amount} />
+          <Text style={styles.section}>Entregar trabajo y cobrar tu pago</Text>
+          <Text style={styles.hint}>
+            El Árbitro IA entrará al link o revisará tu foto con GPS. Si cumpliste todo lo acordado, te deposita al
+            instante; si falta algo, te avisa por voz qué corregir.
+          </Text>
+          <Field label="Código del acuerdo" value={pactId} onChange={setPactId} />
+          <Field label="Link de tu entrega terminada" value={sourceUrl} onChange={setSourceUrl} />
+          <Action disabled={busy || !pactId} label="🤖 Ya entregué mi web — Revisar y Cobrar ahora" onPress={auditPact} />
+          <Action
+            disabled={busy || !pactId}
+            label="📷 Trabajo presencial — Tomar Foto + GPS y Cobrar"
+            onPress={captureEvidence}
+          />
+          <View style={styles.row}>
+            <Action disabled={busy} label="Ver estado actual" onPress={loadPact} />
+            <Action disabled={busy || !pactId} label="⚖️ Pedir ayuda / Disputa" onPress={disputePact} />
+          </View>
         </View>
       ) : null}
 
-      <View style={styles.card}>
-        <Text style={styles.section}>Solana Pay</Text>
-        {payUrl ? (
-          <>
-            <View style={styles.qr}>
-              <QRCode value={payUrl} size={168} />
-            </View>
-            <Text style={styles.hint}>{payUrl}</Text>
-            <Action
-              label="Abrir en wallet"
-              onPress={() => void Linking.openURL(payUrl).catch(() => setMessage('No hay wallet que maneje solana:'))}
-            />
-          </>
-        ) : (
-          <Text style={styles.hint}>Configura EXPO_PUBLIC_SOLANA_PAY_RECIPIENT para generar el QR.</Text>
-        )}
-        <Action label="Escanear QR Solana Pay" onPress={() => setScannerVisible(true)} />
-        {scannedPay ? (
-          <View style={styles.scanned}>
-            <Text style={styles.label}>QR leído</Text>
-            <Text style={styles.value}>Recipient: {scannedPay.recipient}</Text>
-            {scannedPay.amount ? <Text style={styles.hint}>Amount: {scannedPay.amount}</Text> : null}
-            {scannedPay.pactId ? <Text style={styles.hint}>Pacto: {scannedPay.pactId}</Text> : null}
-            <Action
-              label="Usar recipient como beneficiario"
-              onPress={() => {
-                setWorker(scannedPay.recipient)
-                setMessage(`Beneficiario actualizado desde QR: ${scannedPay.recipient}`)
-              }}
-            />
-          </View>
-        ) : null}
-      </View>
+      {/* VISTA 3: RECIBO Y CÓDIGO QR */}
+      {role === 'receipt' ? (
+        <View style={styles.card}>
+          <Text style={styles.section}>Comprobante y Cobro por QR</Text>
+          <Field label="Código del acuerdo a consultar" value={pactId} onChange={setPactId} />
+          <Action disabled={busy} label="🔍 Consultar estado del dinero" onPress={loadPact} />
 
+          {payUrl ? (
+            <View style={styles.qr}>
+              <QRCode value={payUrl} size={160} />
+            </View>
+          ) : null}
+          <Action label="📷 Escanear QR de un cliente o freelancer" onPress={() => setScannerVisible(true)} />
+          {scannedPay ? (
+            <View style={styles.scanned}>
+              <Text style={styles.value}>Cuenta leída: {scannedPay.recipient}</Text>
+              <Action
+                label="Usar como cuenta del Freelancer"
+                onPress={() => {
+                  setWorker(scannedPay.recipient)
+                  setRole('client')
+                }}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* RESUMEN CLARO DEL ACUERDO ACTIVO */}
       {pact ? (
         <View style={styles.card}>
-          <Text style={styles.section}>Estado on-chain</Text>
+          <Text style={styles.section}>Estado del Dinero ({pact.id})</Text>
           <Text style={styles.value}>
-            {pact.id} · {pact.status} · {pact.audit_verdict ?? 'sin veredicto'}
+            {pact.status === 'released'
+              ? `✅ PAGADO AL FREELANCER (${pact.amount})`
+              : pact.status === 'rejected'
+                ? `⏸️ FALTA CORREGIR ENTREGA (${pact.amount} siguen seguros)`
+                : `🔒 ${pact.amount} GUARDADOS EN BÓVEDA`}
           </Text>
-          <Text style={styles.hint}>PDA {pact.pda}</Text>
-          <Text style={styles.hint}>Hash {pact.evidence_hash ?? '—'}</Text>
-          <Text style={styles.hint}>Tx {pact.signature ?? '—'}</Text>
-          {evidence.map((item, index) => (
-            <Text key={`${item.source_url ?? 'ev'}-${index}`} style={styles.hint}>
-              {item.verdict ?? 'evidence'} · {item.snapshot_sha256 ?? '—'}
+          {evidence[0]?.rationale ? <Text style={styles.hint}>Árbitro IA: {evidence[0].rationale}</Text> : null}
+
+          <TouchableOpacity onPress={() => setShowTech((v) => !v)}>
+            <Text style={styles.link}>
+              {showTech ? 'Ocultar prueba Blockchain ▲' : 'Ver prueba técnica Blockchain (Avanzado) ▼'}
             </Text>
-          ))}
+          </TouchableOpacity>
+
+          {showTech ? (
+            <View style={{ marginTop: 6, gap: 3 }}>
+              <Text style={styles.hint}>PDA: {pact.pda}</Text>
+              <Text style={styles.hint}>SHA-256: {pact.evidence_hash ?? '—'}</Text>
+              <Text style={styles.hint}>Tx: {pact.signature ?? '—'}</Text>
+              {snapshotUrl ? (
+                <TouchableOpacity onPress={() => void Linking.openURL(snapshotUrl)}>
+                  <Text style={styles.link}>Abrir archivo de evidencia firmada →</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -254,6 +391,25 @@ export function ChaskiFeature() {
         visible={scannerVisible}
       />
     </ShellUiPage>
+  )
+}
+
+function RoleButton({
+  label,
+  sub,
+  active,
+  onPress,
+}: {
+  label: string
+  sub: string
+  active: boolean
+  onPress: () => void
+}) {
+  return (
+    <TouchableOpacity style={[styles.roleBtn, active ? styles.roleBtnActive : null]} onPress={onPress}>
+      <Text style={styles.roleTitle}>{label}</Text>
+      <Text style={styles.roleSub}>{sub}</Text>
+    </TouchableOpacity>
   )
 }
 
@@ -300,25 +456,47 @@ function Action({ label, onPress, disabled }: { label: string; onPress: () => vo
 }
 
 const styles = StyleSheet.create({
-  action: { backgroundColor: '#143b2c', borderRadius: 10, marginTop: 8, paddingHorizontal: 12, paddingVertical: 11 },
+  action: {
+    backgroundColor: '#143b2c',
+    borderRadius: 10,
+    flexGrow: 1,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
   actionDisabled: { opacity: 0.45 },
-  actionText: { color: '#e7f4ef', fontWeight: '600', textAlign: 'center' },
+  actionText: { color: '#e7f4ef', fontWeight: '700', textAlign: 'center' },
   badge: { alignSelf: 'flex-start', color: '#4ade9b', fontSize: 12, fontWeight: '700', marginTop: 4 },
-  card: { backgroundColor: 'rgba(20,59,44,0.08)', borderRadius: 14, gap: 6, padding: 14 },
+  card: { backgroundColor: 'rgba(20,59,44,0.12)', borderRadius: 14, gap: 6, padding: 14 },
   field: { gap: 4, marginTop: 6 },
-  hint: { color: '#91aaa2', fontSize: 12 },
-  link: { color: '#4ade9b', fontSize: 13, marginTop: 8, textDecorationLine: 'underline' },
+  hint: { color: '#91aaa2', fontSize: 12.5 },
   input: {
-    backgroundColor: 'rgba(127,127,127,0.12)',
+    backgroundColor: 'rgba(127,127,127,0.14)',
     borderRadius: 8,
     color: '#d8ede4',
     paddingHorizontal: 10,
     paddingVertical: 9,
   },
   inputMultiline: { minHeight: 72, textAlignVertical: 'top' },
-  label: { color: '#91aaa2', fontSize: 12, fontWeight: '600' },
+  label: { color: '#91aaa2', fontSize: 12, fontWeight: '700' },
+  link: { color: '#4ade9b', fontSize: 13, marginTop: 8, textDecorationLine: 'underline' },
   log: { maxHeight: 90 },
   qr: { alignItems: 'center', paddingVertical: 12 },
+  roleBtn: {
+    backgroundColor: 'rgba(127,127,127,0.1)',
+    borderColor: 'rgba(127,127,127,0.25)',
+    borderRadius: 10,
+    borderWidth: 1,
+    flex: 1,
+    minWidth: 96,
+    padding: 10,
+  },
+  roleBtnActive: {
+    backgroundColor: '#143b2c',
+    borderColor: '#4ade9b',
+  },
+  roleSub: { color: '#91aaa2', fontSize: 11, marginTop: 2 },
+  roleTitle: { color: '#f0faf6', fontSize: 13, fontWeight: '700' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   scanned: {
     borderColor: 'rgba(74,222,155,0.4)',
@@ -329,5 +507,5 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   section: { color: '#4ade9b', fontSize: 16, fontWeight: '700' },
-  value: { color: '#d8ede4', fontSize: 13 },
+  value: { color: '#f0faf6', fontSize: 13.5, fontWeight: '600' },
 })

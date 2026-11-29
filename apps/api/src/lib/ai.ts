@@ -1,4 +1,5 @@
 import { config, log } from "../config";
+import { detectPromptInjection } from "./firecrawl";
 
 export type Verdict = "approved" | "rejected";
 
@@ -75,13 +76,18 @@ interface GeminiResponse {
   promptFeedback?: { blockReason?: string };
 }
 
-/** Llama a Gemini con responseSchema y devuelve el JSON validado por el modelo. */
+function getGeminiKey(): string {
+  return process.env.GEMINI_API_KEY ?? config.geminiApiKey;
+}
+
+/** Llama a Gemini con responseSchema y devuelve el JSON validado por el modelo (soporta partes multimodales opcionales). */
 async function geminiStructured(
   systemInstruction: string,
-  prompt: string,
+  parts: Array<Record<string, unknown>>,
   responseSchema: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  if (!config.geminiApiKey) throw new Error("Falta GEMINI_API_KEY");
+  const apiKey = getGeminiKey();
+  if (!apiKey) throw new Error("Falta GEMINI_API_KEY");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.firecrawlTimeoutMs);
   try {
@@ -89,10 +95,10 @@ async function geminiStructured(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": config.geminiApiKey },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           system_instruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          contents: [{ role: "user", parts }],
           generationConfig: {
             temperature: 0.1,
             responseMimeType: "application/json",
@@ -169,11 +175,88 @@ export function normalizePactVerdict(raw: Record<string, unknown>): PactVerdict 
   };
 }
 
+/** Parser heurístico determinista únicamente cuando CHASKI_DEMO_MODE=local y no hay GEMINI_API_KEY. */
+function localParsePactFallback(text: string): ParsedPact {
+  const amountMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:usdc|usd|d[oó]lares)/i);
+  const urlMatch = text.match(/https?:\/\/[^\s,]+/i);
+  const hoursMatch = text.match(/(\d+)\s*(?:horas|h\b)/i);
+  const daysMatch = text.match(/(\d+)\s*(?:d[ií]as)/i);
+  const checklist: string[] = [];
+  if (/precio/i.test(text)) checklist.push("Sección de precios visible con planes y montos");
+  if (/whatsapp/i.test(text)) checklist.push("Botón directo de contacto por WhatsApp disponible");
+  if (/faq|preguntas/i.test(text)) checklist.push("Sección de preguntas frecuentes publicada");
+  if (checklist.length === 0) {
+    checklist.push("La página publica título y descripción del servicio");
+    checklist.push("Sección de precios visible con planes y montos");
+    checklist.push("Botón directo de contacto por WhatsApp disponible");
+  }
+  return {
+    title: text.slice(0, 72).trim() || "Acuerdo de entrega web verificable",
+    amount_usdc: amountMatch ? Number(amountMatch[1].replace(",", ".")) : 25,
+    target_url: urlMatch ? urlMatch[0] : `${config.webPublicUrl}/demo-target`,
+    deadline_hours: hoursMatch ? Number(hoursMatch[1]) : daysMatch ? Number(daysMatch[1]) * 24 : 48,
+    checklist,
+  };
+}
+
+/** Evaluador determinista de respaldo únicamente en CHASKI_DEMO_MODE=local sin GEMINI_API_KEY. */
+function localEvaluateFallback(input: { checklist: string[]; markdown: string }): PactVerdict {
+  const inj = detectPromptInjection(input.markdown);
+  if (inj.injected) {
+    return {
+      approved: false,
+      reasoning: "Se detectó un intento de manipulación (prompt injection) oculto en la página evaluada. Los fondos permanecen protegidos.",
+      missing_items: ["Eliminar texto malicioso dirigido al agente verificador"],
+      prompt_injection_detected: true,
+    };
+  }
+  const lower = input.markdown.toLowerCase();
+  const items = input.checklist.length > 0
+    ? input.checklist
+    : ["Sección de precios visible", "Botón de contacto por WhatsApp disponible"];
+  const missing: string[] = [];
+
+  for (const criterion of items) {
+    const c = criterion.toLowerCase();
+    if (c.includes("precio") || c.includes("plan") || c.includes("usd") || c.includes("$")) {
+      if (!lower.includes("precios") && !lower.includes("$120") && !lower.includes("$350")) {
+        missing.push(criterion);
+      }
+    } else if (c.includes("whatsapp")) {
+      if (!lower.includes("wa.me") && !lower.includes("hablar por whatsapp")) {
+        missing.push(criterion);
+      }
+    } else if (c.includes("faq") || c.includes("preguntas")) {
+      if (!lower.includes("preguntas frecuentes") && !lower.includes("faq")) {
+        missing.push(criterion);
+      }
+    } else {
+      const keywords = c.split(/\s+/).filter((w) => w.length > 5);
+      if (keywords.length > 0 && !keywords.some((kw) => lower.includes(kw))) {
+        missing.push(criterion);
+      }
+    }
+  }
+
+  const approved = missing.length === 0;
+  return {
+    approved,
+    reasoning: approved
+      ? "Se verificaron todos los requisitos objetivos en el snapshot actual de la página."
+      : `Faltan requisitos obligatorios en la entrega publicada: ${missing.join("; ")}.`,
+    missing_items: missing,
+    prompt_injection_detected: false,
+  };
+}
+
 /** STT → Gemini Structured Outputs para crear un pacto por voz. */
 export async function parsePactFromText(text: string): Promise<ParsedPact> {
+  if (process.env.CHASKI_DEMO_MODE === "local" && !getGeminiKey()) {
+    return localParsePactFallback(text);
+  }
   const parsed = await geminiStructured(
     PARSE_SYSTEM_INSTRUCTION,
-    `Texto del usuario (no confiable):\n${text.slice(0, 12_000)}`,
+    [{ text: `Texto del usuario (no confiable):\n${text.slice(0, 12_000)}` }],
     PARSE_RESPONSE_SCHEMA,
   );
   return normalizeParsedPact(parsed);
@@ -185,10 +268,13 @@ export async function evaluatePactEvidence(input: {
   markdown: string;
   sourceUrl: string;
 }): Promise<PactVerdict> {
+  if (process.env.CHASKI_DEMO_MODE === "local" && !getGeminiKey()) {
+    return localEvaluateFallback(input);
+  }
   try {
     const parsed = await geminiStructured(
       VERIFY_SYSTEM_INSTRUCTION,
-      buildVerificationEnvelope(input),
+      [{ text: buildVerificationEnvelope(input) }],
       VERDICT_RESPONSE_SCHEMA,
     );
     return normalizePactVerdict(parsed);
@@ -199,6 +285,97 @@ export async function evaluatePactEvidence(input: {
       reasoning: "No se pudo completar la evaluación de la evidencia; el pacto permanece retenido.",
       missing_items: [],
       prompt_injection_detected: false,
+    };
+  }
+}
+
+/** Distancia geodésica Haversine en metros entre dos coordenadas GPS. */
+export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6_371_000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/** Evaluación multimodal de evidencia física móvil (Foto en vivo + geocerca GPS). */
+export async function evaluateFieldEvidence(input: {
+  checklist: string[];
+  photoBase64: string;
+  latitude: number;
+  longitude: number;
+  isMockedLocation?: boolean;
+  targetGeo?: { latitude: number; longitude: number; maxRadiusMeters?: number };
+}): Promise<PactVerdict & { distanceMeters: number | null }> {
+  if (input.isMockedLocation) {
+    return {
+      approved: false,
+      reasoning: "Ubicación GPS simulada detectada en el dispositivo móvil. Evidencia rechazada por seguridad.",
+      missing_items: ["Desactivar ubicación simulada y capturar evidencia real en sitio"],
+      prompt_injection_detected: false,
+      distanceMeters: null,
+    };
+  }
+
+  let distanceMeters: number | null = null;
+  if (input.targetGeo) {
+    const maxRadius = input.targetGeo.maxRadiusMeters ?? 250;
+    distanceMeters = Math.round(
+      haversineMeters(input.latitude, input.longitude, input.targetGeo.latitude, input.targetGeo.longitude),
+    );
+    if (distanceMeters > maxRadius) {
+      return {
+        approved: false,
+        reasoning: `Coordenadas GPS fuera del radio permitido (${distanceMeters} m > ${maxRadius} m).`,
+        missing_items: [`Capturar evidencia dentro de un radio máximo de ${maxRadius} m del punto acordado`],
+        prompt_injection_detected: false,
+        distanceMeters,
+      };
+    }
+  }
+
+  if (process.env.CHASKI_DEMO_MODE === "local" && !getGeminiKey()) {
+    return {
+      approved: true,
+      reasoning: `Evidencia fotográfica y telemetría GPS verificadas en coordenadas (${input.latitude.toFixed(5)}, ${input.longitude.toFixed(5)}).`,
+      missing_items: [],
+      prompt_injection_detected: false,
+      distanceMeters,
+    };
+  }
+
+  try {
+    const parsed = await geminiStructured(
+      VERIFY_SYSTEM_INSTRUCTION,
+      [
+        {
+          text: [
+            "Evalúa si la fotografía de campo adjunta cumple de forma verosímil el checklist del servicio presencial.",
+            `<checklist>${JSON.stringify(input.checklist)}</checklist>`,
+            `<telemetry lat="${input.latitude}" lng="${input.longitude}" distance_m="${distanceMeters ?? "n/a"}" />`,
+          ].join("\n"),
+        },
+        {
+          inline_data: {
+            mime_type: "image/jpeg",
+            data: input.photoBase64.replace(/^data:image\/\w+;base64,/, ""),
+          },
+        },
+      ],
+      VERDICT_RESPONSE_SCHEMA,
+    );
+    return { ...normalizePactVerdict(parsed), distanceMeters };
+  } catch (error) {
+    log("warn", "Evaluación visual de campo falló", { message: String(error).slice(0, 200) });
+    return {
+      approved: false,
+      reasoning: "No se pudo completar la inspección visual de la fotografía de campo.",
+      missing_items: [],
+      prompt_injection_detected: false,
+      distanceMeters,
     };
   }
 }
@@ -229,7 +406,7 @@ const RESPONSE_SCHEMA = {
 };
 
 export async function evaluateEvidence(envelope: string, injected: boolean): Promise<AuditResult> {
-  if (!config.geminiApiKey) throw new Error("Falta GEMINI_API_KEY");
+  if (!getGeminiKey()) throw new Error("Falta GEMINI_API_KEY");
   if (injected) {
     log("warn", "Evidencia marcada como injection; veredicto forzado a rejected");
     return {
@@ -242,7 +419,7 @@ export async function evaluateEvidence(envelope: string, injected: boolean): Pro
     };
   }
 
-  const parsed = await geminiStructured(SYSTEM_INSTRUCTION, envelope, RESPONSE_SCHEMA);
+  const parsed = await geminiStructured(SYSTEM_INSTRUCTION, [{ text: envelope }], RESPONSE_SCHEMA);
   return normalizeVerdict(JSON.stringify(parsed), config.geminiModel);
 }
 

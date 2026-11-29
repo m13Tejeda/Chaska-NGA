@@ -41,7 +41,7 @@ export const config = {
   elevenLabsApiKey: env("ELEVENLABS_API_KEY"),
   elevenLabsSttModel: env("ELEVENLABS_STT_MODEL", "scribe_v2"),
   elevenLabsSttLanguage: env("ELEVENLABS_STT_LANGUAGE", "es"),
-  elevenLabsTtsVoiceId: env("ELEVENLABS_TTS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM"),
+  elevenLabsTtsVoiceId: env("ELEVENLABS_TTS_VOICE_ID", "JBFqnCBsd6RMkjVDRZzb"),
   elevenLabsTtsModel: env("ELEVENLABS_TTS_MODEL", "eleven_multilingual_v2"),
   elevenLabsAgentId: env("ELEVENLABS_AGENT_ID"),
 
