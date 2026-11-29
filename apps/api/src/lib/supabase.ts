@@ -291,11 +291,17 @@ export interface ProfileRow {
   created_at: string;
 }
 
-export async function getUserFromAccessToken(accessToken: string): Promise<{ id: string; email?: string } | null> {
+export async function getUserFromAccessToken(
+  accessToken: string,
+): Promise<{ id: string; email?: string; user_metadata?: Record<string, unknown> } | null> {
   if (!config.supabaseUrl || !config.supabaseServiceRoleKey) return null;
   const { data, error } = await db().auth.getUser(accessToken);
   if (error || !data?.user) return null;
-  return { id: data.user.id, email: data.user.email };
+  return {
+    id: data.user.id,
+    email: data.user.email,
+    user_metadata: (data.user.user_metadata ?? {}) as Record<string, unknown>,
+  };
 }
 
 export async function getProfileByUserId(userId: string): Promise<ProfileRow | null> {

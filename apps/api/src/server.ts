@@ -419,7 +419,9 @@ app.get("/api/auth/me", asyncRoute(async (req, res) => {
   const user = await getUserFromAccessToken(token);
   if (!user) throw new HttpError(401, "Sesión inválida o expirada");
   const profile = await getProfileByUserId(user.id);
-  res.json({ user, profile });
+  const rawRole = user.user_metadata?.account_role;
+  const account_role = rawRole === "freelancer" ? "freelancer" : "company";
+  res.json({ user: { id: user.id, email: user.email, account_role }, profile });
 }));
 
 app.post("/api/auth/security-event", asyncRoute(async (req, res) => {

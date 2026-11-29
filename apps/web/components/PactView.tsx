@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  IconBriefcase,
   IconCheckCircle,
   IconClock,
   IconExternalLink,
@@ -10,8 +11,11 @@ import {
   IconRefresh,
   IconShieldAlert,
   IconShieldCheck,
+  IconUser,
   IconVolume,
 } from "@/components/Icons";
+import RequireAuth from "@/components/RequireAuth";
+import { type AuthSession } from "@/lib/auth";
 
 type Evidence = {
   id?: string;
@@ -71,11 +75,20 @@ function shortAddr(addr?: string | null): string {
 }
 
 export default function PactView({ id }: { id: string }) {
+  return (
+    <RequireAuth>
+      {(session) => <AuthenticatedPactView id={id} session={session} />}
+    </RequireAuth>
+  );
+}
+
+function AuthenticatedPactView({ id, session }: { id: string; session: AuthSession }) {
   const [data, setData] = useState<PactResponse | null>(null);
   const [onchain, setOnchain] = useState<OnchainResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [verifyingNow, setVerifyingNow] = useState(false);
+  const [botStep, setBotStep] = useState<string | null>(null);
   const [liveAudio, setLiveAudio] = useState<string | null>(null);
+  const [overrideUrl, setOverrideUrl] = useState<string>("");
 
   const refresh = useCallback(() => {
     const controller = new AbortController();
@@ -84,13 +97,16 @@ export default function PactView({ id }: { id: string }) {
 
     fetch(`${apiUrl}/pacts/${encodedId}`, { signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error(`No se encontró el acuerdo (${response.status})`);
+        if (!response.ok) throw new Error(`No se encontró el pedido (${response.status})`);
         return (await response.json()) as PactResponse;
       })
-      .then(setData)
+      .then((res) => {
+        setData(res);
+        setOverrideUrl((prev) => prev || res.pact.source_url || "http://localhost:3000/demo-target");
+      })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "No se pudo consultar el acuerdo");
+        setError(err instanceof Error ? err.message : "No se pudo consultar el pedido");
       });
 
     fetch(`${apiUrl}/api/pacts/${encodedId}/onchain`, { signal: controller.signal })
@@ -107,33 +123,39 @@ export default function PactView({ id }: { id: string }) {
     return refresh();
   }, [refresh]);
 
-  async function triggerAuditFromReceipt() {
-    setVerifyingNow(true);
+  async function runBotVerification() {
     setLiveAudio(null);
+    setBotStep("1/3 · Bot Verificador IA entrando a la URL de entrega...");
     try {
+      await new Promise((r) => setTimeout(r, 350));
+      setBotStep("2/3 · Escaneando contenido y evaluando requisitos contra el contrato...");
       const res = await fetch(`${apiUrl}/api/pacts/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pactId: id }),
+        body: JSON.stringify({
+          pactId: id,
+          overrideUrl: overrideUrl.trim() || undefined,
+        }),
       });
       const body = await res.json();
+      setBotStep("3/3 · Guardando veredicto SHA-256 y generando respuesta por voz...");
       if (typeof body?.audioBase64 === "string") setLiveAudio(body.audioBase64);
       refresh();
     } finally {
-      setVerifyingNow(false);
+      setBotStep(null);
     }
   }
 
   if (error) {
     return (
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>No encontramos el recibo “{id}”</h2>
+        <h2 style={{ marginTop: 0 }}>No encontramos el pedido “{id}”</h2>
         <p className="error-text">{error}</p>
-        <a href="/" className="btn btn-primary">Volver al Simulador por roles</a>
+        <a href="/" className="btn btn-primary">Volver a Mi Panel</a>
       </div>
     );
   }
-  if (!data) return <p className="loading">Cargando comprobante del acuerdo {id}…</p>;
+  if (!data) return <p className="loading">Cargando detalle del pedido y recibo oficial {id}…</p>;
 
   const { pact, evidence, snapshotUrl } = data;
   const latest = evidence[0];
@@ -145,16 +167,27 @@ export default function PactView({ id }: { id: string }) {
   const statusLower = (onchain?.status ?? pact.status ?? "").toLowerCase();
   const isReleased = statusLower === "released";
   const isRejected = statusLower.includes("reject") || pact.audit_verdict === "rejected";
+  const isFreelancer = session?.account_role === "freelancer";
+  const isCompany = session?.account_role === "company";
 
   return (
     <section>
+      {/* CABECERA CONTEXTUAL */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
-        <span className="badge neutral">
-          <IconReceipt size={13} /> Comprobante oficial de acuerdo
-        </span>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span className="badge neutral">
+            <IconReceipt size={13} /> Recibo Oficial del Pedido
+          </span>
+          {session ? (
+            <span className="badge">
+              {isFreelancer ? <IconBriefcase size={13} /> : <IconUser size={13} />}
+              Viendo como: {isFreelancer ? "Freelancer" : "Empresa Contratante"}
+            </span>
+          ) : null}
+        </div>
         <div style={{ display: "flex", gap: 8 }}>
           <a href="/" className="btn btn-secondary" style={{ padding: "7px 12px", fontSize: 13 }}>
-            Volver al Simulador
+            Volver a Mi Panel
           </a>
           <button type="button" className="btn btn-secondary" style={{ padding: "7px 12px", fontSize: 13 }} onClick={() => refresh()}>
             <IconRefresh size={14} /> Actualizar
@@ -162,67 +195,114 @@ export default function PactView({ id }: { id: string }) {
         </div>
       </div>
 
-      <h1>{pact.title ?? `Acuerdo ${pact.id}`}</h1>
+      <h1>{pact.title ?? `Pedido ${pact.id}`}</h1>
       <p>
-        Código: <code>{pact.id}</code> · Vencimiento: <strong>{new Date(pact.deadline).toLocaleString()}</strong>
+        Código del pedido: <code>{pact.id}</code> · Fecha límite:{" "}
+        <strong>{new Date(pact.deadline).toLocaleString()}</strong>
       </p>
 
-      {/* ESTADO PRINCIPAL DEL DINERO */}
+      {/* ESTADO DEL PAGO */}
       {isReleased ? (
         <div className="banner-ok">
           <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--accent-hover)", fontWeight: 700, fontSize: 17 }}>
             <IconCheckCircle size={20} /> Pago liberado y completado ({pact.amount})
           </div>
           <p style={{ color: "var(--ink)", margin: "6px 0 0" }}>
-            El Árbitro IA verificó que se cumplieron todas las condiciones y transfirió automáticamente los fondos a la
-            cuenta de la freelancer.
+            El Bot Verificador IA comprobó que la entrega cumple todas las condiciones y transfirió automáticamente el
+            pago desde la bóveda al freelancer.
           </p>
         </div>
       ) : isRejected ? (
         <div className="banner-warn">
           <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--warn)", fontWeight: 700, fontSize: 17 }}>
-            <IconClock size={20} /> Entrega con observaciones — {pact.amount} siguen seguros en la bóveda
+            <IconClock size={20} /> Entrega con observaciones del Bot IA — {pact.amount} siguen seguros en bóveda
           </div>
-          <p style={{ color: "var(--ink)", margin: "6px 0 12px" }}>
-            El dinero permanece resguardado. Cuando la freelancer corrija lo indicado, puede solicitar una nueva revisión.
+          <p style={{ color: "var(--ink)", margin: "6px 0 0" }}>
+            {isFreelancer
+              ? "El Bot Verificador IA detectó puntos faltantes o anomalías. Corrige tu web y vuelve a enviar la entrega abajo."
+              : "Tu dinero sigue protegido en la bóveda. El freelancer fue notificado por voz de lo que debe corregir."}
           </p>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <a href="/demo-target" className="btn btn-secondary">Corregir web entregada</a>
-            <button type="button" className="btn btn-primary" disabled={verifyingNow} onClick={() => void triggerAuditFromReceipt()}>
-              <IconShieldCheck size={16} />
-              {verifyingNow ? "Revisando..." : "Volver a revisar entrega"}
-            </button>
-          </div>
         </div>
       ) : (
         <div className="card">
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 17 }}>
-            <IconLock size={20} style={{ color: "var(--accent)" }} /> {pact.amount} resguardados en bóveda segura
+            <IconLock size={20} style={{ color: "var(--accent)" }} /> {pact.amount} protegidos en la bóveda
           </div>
-          <p style={{ margin: "6px 0 12px" }}>
-            El dinero fue depositado por el cliente y espera la verificación de la entrega para liberarse.
+          <p style={{ margin: "6px 0 0" }}>
+            {isFreelancer
+              ? "La empresa ya reservó el pago. Cuando termines tu entrega, envíala al Bot Verificador IA abajo para cobrar al instante."
+              : "Tu pago está bloqueado en custodia segura esperando la entrega del freelancer y la validación del Bot IA."}
           </p>
-          <button type="button" className="btn btn-primary" disabled={verifyingNow} onClick={() => void triggerAuditFromReceipt()}>
-            <IconShieldCheck size={16} />
-            {verifyingNow ? "Revisando..." : "Pedir revisión del Árbitro IA"}
-          </button>
         </div>
       )}
+
+      {/* MÓDULO DE ACCIÓN DEL FREELANCER O EMPRESA DENTRO DEL PEDIDO */}
+      {!isReleased ? (
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>
+              {isFreelancer ? "Entregar trabajo al Bot Verificador IA" : "Panel del Bot Verificador IA"}
+            </h2>
+            <a href="/demo-target" target="_blank" rel="noreferrer" className="btn btn-secondary" style={{ padding: "6px 12px", fontSize: 12.5 }}>
+              {isFreelancer ? "Editar / ver mi web de entrega" : "Ver web objetivo entregada"} <IconExternalLink size={13} />
+            </a>
+          </div>
+
+          <p style={{ fontSize: 13.5 }}>
+            {isFreelancer
+              ? "Verifica que tu página web esté publicada con todas las condiciones y solicita al Bot IA que audite la URL para liberar tu pago:"
+              : isCompany
+                ? "El freelancer puede solicitar aquí la revisión automática, o puedes disparar una verificación manual en vivo sobre la URL:"
+                : "Inicia la revisión en vivo del Bot Verificador IA sobre la URL entregada:"}
+          </p>
+
+          <div style={{ marginBottom: 12 }}>
+            <label className="field-label" htmlFor="delivery-url">URL de entrega auditada por el Bot</label>
+            <input
+              id="delivery-url"
+              className="input-field"
+              value={overrideUrl}
+              onChange={(e) => setOverrideUrl(e.target.value)}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={Boolean(botStep)}
+            onClick={() => void runBotVerification()}
+          >
+            <IconShieldCheck size={17} />
+            {botStep
+              ? "Bot Verificador IA trabajando..."
+              : isFreelancer
+                ? `Enviar entrega al Bot IA y cobrar ${pact.amount}`
+                : "Ejecutar revisión del Bot Verificador IA ahora"}
+          </button>
+
+          {botStep ? (
+            <div className="card-subtle" style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10 }}>
+              <IconClock size={17} style={{ color: "var(--accent)" }} />
+              <span style={{ fontWeight: 600, fontSize: 13.5 }}>{botStep}</span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {liveAudio ? (
         <div className="card">
           <span className="field-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <IconVolume size={15} /> Respuesta hablada en español (ElevenLabs)
+            <IconVolume size={15} /> Dictamen hablado del Bot Verificador IA (ElevenLabs)
           </span>
           <audio controls autoPlay src={`data:audio/mpeg;base64,${liveAudio}`} style={{ width: "100%" }} />
         </div>
       ) : null}
 
       {/* FLUJO DEL DINERO */}
-      <h2>¿Dónde está el dinero ahora?</h2>
+      <h2>¿Dónde está el dinero en este pedido?</h2>
       <div className="flow-boxes">
         <div className="flow-box">
-          <span className="label">1. Cliente (Contrata)</span>
+          <span className="label">1. Empresa Contratante</span>
           <div className="amount-num" style={{ marginTop: 4 }}>Depositó {pact.amount}</div>
           <div className="label" style={{ fontSize: 12, marginTop: 4 }}>Cuenta: {shortAddr(pact.creator_wallet)}</div>
         </div>
@@ -231,12 +311,12 @@ export default function PactView({ id }: { id: string }) {
           <div className="amount-num" style={{ marginTop: 4, color: !isReleased ? "var(--accent-hover)" : "var(--ink-muted)" }}>
             {isReleased ? "$0.00 (Liberado)" : `${pact.amount} protegidos`}
           </div>
-          <div className="label" style={{ fontSize: 12, marginTop: 4 }}>Custodia no modificable</div>
+          <div className="label" style={{ fontSize: 12, marginTop: 4 }}>Custodia inmutable</div>
         </div>
         <div className={`flow-box ${isReleased ? "active" : ""}`}>
-          <span className="label">3. Freelancer (Entrega)</span>
+          <span className="label">3. Freelancer</span>
           <div className="amount-num" style={{ marginTop: 4, color: isReleased ? "var(--accent-hover)" : "var(--ink-muted)" }}>
-            {isReleased ? `+${pact.amount} acreditados` : "Recibe al cumplir todo"}
+            {isReleased ? `+${pact.amount} acreditados` : "Cobra al aprobar el Bot IA"}
           </div>
           <div className="label" style={{ fontSize: 12, marginTop: 4 }}>Cuenta: {shortAddr(pact.worker_wallet)}</div>
         </div>
@@ -245,31 +325,23 @@ export default function PactView({ id }: { id: string }) {
       {/* CONDICIONES */}
       {checklist.length > 0 ? (
         <>
-          <h2>Condiciones acordadas</h2>
+          <h2>Condiciones acordadas del pedido</h2>
           <div className="card">
             <ul className="criteria" style={{ margin: 0 }}>
               {checklist.map((item, idx) => (
                 <li key={idx}><strong>Condición {idx + 1}:</strong> {item}</li>
               ))}
             </ul>
-            {pact.source_url ? (
-              <p style={{ marginTop: 12, marginBottom: 0, fontSize: 13.5 }}>
-                URL auditada:{" "}
-                <a href={pact.source_url} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  {pact.source_url} <IconExternalLink size={13} />
-                </a>
-              </p>
-            ) : null}
           </div>
         </>
       ) : null}
 
-      {/* DICTAMEN */}
-      <h2>Último dictamen del Árbitro IA</h2>
+      {/* DICTAMEN DEL BOT */}
+      <h2>Última verificación del Bot IA</h2>
       {latest ? (
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-            <strong>Resultado de la revisión</strong>
+            <strong>Dictamen automático</strong>
             <span className={`badge ${latest.verdict === "approved" ? "" : latest.injected ? "danger" : "warn"}`}>
               {latest.injected ? (
                 <>
@@ -295,20 +367,20 @@ export default function PactView({ id }: { id: string }) {
         </div>
       ) : (
         <div className="card">
-          <p style={{ margin: 0 }}>Aún no se ha ejecutado ninguna revisión.</p>
+          <p style={{ margin: 0 }}>Aún no se ha ejecutado ninguna verificación del Bot IA en este pedido.</p>
         </div>
       )}
 
       {/* HISTORIAL */}
       {evidence.length > 1 ? (
         <>
-          <h2>Historial de revisiones ({evidence.length})</h2>
+          <h2>Historial de revisiones del Bot IA ({evidence.length})</h2>
           <div className="card" style={{ padding: "6px 18px" }}>
             {evidence.map((run, idx) => (
               <div className="row" key={run.id ?? idx} style={{ alignItems: "flex-start" }}>
                 <div>
                   <strong style={{ fontSize: 13.5 }}>
-                    Intento #{evidence.length - idx}{" "}
+                    Revisión #{evidence.length - idx}{" "}
                     <span className="label" style={{ fontWeight: 400 }}>
                       ({run.created_at ? new Date(run.created_at).toLocaleTimeString() : ""})
                     </span>
